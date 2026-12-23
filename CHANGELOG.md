@@ -2,6 +2,14 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.3.2] — 2026-12-23 (SG-003.2.B)
+
+### Validado
+- Ratificação e congelamento do protocolo `SG-PROTO-003.2` (`1.0.0-ratified-frozen`, commit `64fe64b`, SHA-256 `43637c0ebc64ebf89a09e7bd5eb2f774e1646b4d9d05d63c4eff44b7d9f1aa02`).
+- Execução única e independente da validação estatística sobre 850 realizações `VAL` (`40_000_000..40_050_039`) sem recalibração, via `experiments/run_sg003_2b_validation.py`.
+- Parecer final do detector experimental `robust_baseline_cluster/v1`: **APROVADO** (6/6 critérios obrigatórios atendidos; ROC AUC `0,9997`). Baseline legado `+10 dB`: **REPROVADO** (falha em `VAL-G4` e `VAL-G5`; ROC AUC `0,9840`).
+- Adição de métricas de dispersão (`IQR`, `std`) e contagem separada de `extra_spurious_candidates` em `evaluation.py`, além de 3 novos testes de infraestrutura em `tests/test_validation_infra.py` (total: 75 testes).
+
 ## [0.3.2-dev] — 2026-12-23 (SG-003.2.A)
 
 ### Adicionado

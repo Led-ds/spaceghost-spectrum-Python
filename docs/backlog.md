@@ -20,8 +20,10 @@
    - Implementação do detector experimental com baseline linear robusto (MAD), agrupamento de bins (estreitos e largos), máscaras e `QualityEvaluator`.
    - Módulo de métricas estatísticas (`evaluation.py`) com proteção de sementes `VAL`, intervalos Clopper–Pearson e curva ROC.
    - Experimentos comparativos executados exclusivamente no conjunto `DEV` e protocolo `SG-PROTO-003.2` consolidado para aprovação.
-6. **SG-003.2.B — Validação Estatística Independente no Conjunto VAL** *(Pendente — aguarda aprovação formal do protocolo `SG-PROTO-003.2`)*
-   - Execução única congelada sobre as sementes `VAL` (`40_000_000..40_099_999`), incluindo 300 controles negativos independentes.
+6. **SG-003.2.B — Validação Estatística Independente no Conjunto VAL** *(Concluído — Parecer: **APROVADO**)*
+   - Executada rodada única congelada no commit `64fe64b` (protocolo `SG-PROTO-003.2` `1.0.0-ratified-frozen`, SHA-256 `43637c0e...d9f1aa02`) sobre 850 realizações independentes `VAL` (`40_000_000..40_050_039`) sem recalibração.
+   - `robust_baseline_cluster/v1` aprovou 6/6 critérios obrigatórios (`VAL-G1: 0/300`, `U95=0,9936%`; `VAL-G2: 0/100`; `VAL-G3>=−9dB: 120/120`; `VAL-G4>=2.5: 120/120`; `VAL-G5: 0/50`; `VAL-G6: 40/40 INCONCLUSIVE`; ROC AUC `0,9997`).
+   - Artefatos gerados em `outputs/sg003_2b_validation/` (experimentais; não substituem `Analysis/1`).
 6. **SG-004 — Alinhamento ao Contrato Científico `Analysis/1`** *(Pendente)*
    - Evoluir do contrato provisório `spectrum/v1` para `Analysis/1` com `spectrum.csv`, `quality.json`, `candidates.json`, hashes dos produtos gerados e cancelamento limpo (`SG-RF-06`, `SG-RF-08`).
 7. **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Pendente)*
