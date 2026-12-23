@@ -424,6 +424,95 @@ def validate_analysis_manifest_v1(manifest: dict[str, Any]) -> None:
         )
 
 
+def validate_published_analysis_package(
+    package_dir: Path,
+    *,
+    expected_analysis_id: str | None = None,
+) -> dict[str, Any]:
+    """Valida integralmente um pacote `analysis/1` publicado em disco.
+
+    Verifica schemas, coerência cruzada de `analysis_id` e `scientific_outcome`, tamanhos
+    exatos, hashes SHA-256 de todos os artefatos referenciados e formato de `spectrum.csv`.
+    Jamais confia apenas na existência de `analysis-manifest.json`.
+    """
+    pkg = Path(package_dir)
+    if pkg.is_symlink() or not pkg.is_dir():
+        raise ValueError(f"Diretório de pacote inválido ou symlink: {pkg}")
+
+    manifest_path = pkg / "analysis-manifest.json"
+    if manifest_path.is_symlink() or not manifest_path.is_file():
+        raise FileNotFoundError(f"Manifesto ausente ou inválido em {pkg}")
+
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Manifesto JSON corrompido em {manifest_path}: {exc}") from exc
+    if not isinstance(manifest, dict):
+        raise ValueError("analysis-manifest.json deve conter um objeto JSON.")
+
+    validate_analysis_manifest_v1(manifest)
+    if expected_analysis_id is not None and manifest["analysis_id"] != expected_analysis_id:
+        raise ValueError(
+            f"analysis_id do manifesto ({manifest['analysis_id']!r}) diverge do esperado "
+            f"({expected_analysis_id!r})."
+        )
+
+    resolved_pkg = pkg.resolve()
+    for art in manifest["artifacts"]:
+        rel_name = art["path"]
+        art_path = pkg / rel_name
+        if art_path.is_symlink() or not art_path.is_file():
+            raise ValueError(f"Artefato ausente ou symlink: {rel_name}")
+        if art_path.resolve().parent != resolved_pkg:
+            raise ValueError(f"Artefato escapa do diretório do pacote: {rel_name}")
+
+        raw_bytes = art_path.read_bytes()
+        if len(raw_bytes) != art["byte_count"]:
+            raise ValueError(
+                f"Tamanho divergente em {rel_name}: lidos {len(raw_bytes)} B, "
+                f"esperados {art['byte_count']} B."
+            )
+        actual_sha256 = hashlib.sha256(raw_bytes).hexdigest()
+        if actual_sha256 != art["sha256"]:
+            raise ValueError(
+                f"SHA-256 divergente em {rel_name}: calculado={actual_sha256}, "
+                f"esperado={art['sha256']}."
+            )
+
+    quality_doc = json.loads((pkg / "quality.json").read_text(encoding="utf-8"))
+    validate_quality_v1_payload(quality_doc)
+    candidates_doc = json.loads((pkg / "candidates.json").read_text(encoding="utf-8"))
+    validate_candidates_v1_payload(candidates_doc)
+
+    # Coerência cruzada entre manifesto, quality.json e candidates.json
+    if (
+        quality_doc["analysis_id"] != manifest["analysis_id"]
+        or candidates_doc["analysis_id"] != manifest["analysis_id"]
+    ):
+        raise ValueError("Inconsistência de analysis_id entre manifesto, quality e candidates.")
+    if (
+        quality_doc["scientific_outcome"] != manifest["scientific_outcome"]
+        or candidates_doc["scientific_outcome"] != manifest["scientific_outcome"]
+        or manifest["result"]["scientific_outcome"] != manifest["scientific_outcome"]
+    ):
+        raise ValueError("Inconsistência de scientific_outcome entre os produtos do pacote.")
+    if candidates_doc["candidate_count"] != manifest["result"]["candidate_count"]:
+        raise ValueError("Inconsistência de candidate_count entre manifesto e candidates.json.")
+
+    # Verifica cabeçalho versionado e contagem de bins em spectrum.csv
+    csv_lines = (pkg / "spectrum.csv").read_text(encoding="utf-8").splitlines()
+    if len(csv_lines) < 2 or not csv_lines[0].startswith(f"# schema={SPECTRUM_CSV_SCHEMA} "):
+        raise ValueError("Cabeçalho versionado inválido em spectrum.csv.")
+    expected_rows = int(manifest["parameters"]["fft_size"])
+    data_rows = len(csv_lines) - 2
+    if data_rows != expected_rows:
+        raise ValueError(
+            f"Contagem de linhas em spectrum.csv ({data_rows}) diverge de fft_size={expected_rows}."
+        )
+
+    return manifest
+
+
 def _fsync_file(path: Path) -> None:
     with path.open("rb") as fh:
         os.fsync(fh.fileno())
@@ -444,6 +533,7 @@ def publish_analysis_package(
     run_token: str | None = None,
     acquire_lock: bool = True,
     before_publish_hook: Callable[[Path], None] | None = None,
+    after_markers_removed_hook: Callable[[Path], None] | None = None,
     after_publish_hook: Callable[[Path], None] | None = None,
 ) -> PublishedAnalysisPackage:
     """Grava produtos `analysis/1` em staging no mesmo filesystem e publica atomicamente.
@@ -485,6 +575,10 @@ def publish_analysis_package(
 
         staging_dir = root / f".tmp-analysis-{result.analysis_id}-{secrets.token_hex(6)}"
         staging_dir.mkdir(parents=True, exist_ok=False)
+        if tracker is not None:
+            # Registra o nome exato do staging no status operacional para permitir recuperação
+            # segura mesmo se houver SIGKILL na janela entre remoção de marcadores e rename
+            tracker.set_staging_dir_name(staging_dir.name)
         staging_lock_fd: int | None = None
         published = False
 
@@ -712,6 +806,9 @@ def publish_analysis_package(
             lock_path.unlink(missing_ok=True)
             fsync_directory(staging_dir)
 
+            if after_markers_removed_hook is not None:
+                after_markers_removed_hook(staging_dir)
+
             if final_dir.exists() or final_dir.is_symlink():
                 raise FileExistsError(f"Destino de análise já existe: {final_dir}")
 
@@ -719,6 +816,8 @@ def publish_analysis_package(
             staging_dir.rename(final_dir)
             published = True
             fsync_directory(root)
+            if tracker is not None:
+                tracker.set_staging_dir_name(None)
 
             if after_publish_hook is not None:
                 after_publish_hook(final_dir)

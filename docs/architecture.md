@@ -35,9 +35,10 @@ Adaptadores de Saída (export.py)
 - `evaluation.py`: avaliador estatístico separado do detector (guarda de sementes `DEV`/`VAL`, associação candidato↔verdade, métricas por espectro completo, Clopper–Pearson 95% e curva ROC).
 - `orchestration.py`: composição explícita do experimento `SG-001` (3 casos) preservando todas as entradas e derivados.
 - `export.py`: validação estrita e serialização JSON `spectrum/v1` sem `NaN`/`Infinity` (`allow_nan=False`), preservação de amostras brutas em `.npz` e geração de gráfico comparativo PNG sem exigir servidor gráfico.
-- `lifecycle.py`: máquina de estados operacional (`LifecycleTracker` em `.ops/status/`), cancelamento cooperativo (`CancellationToken` + `SIGINT`/`SIGTERM`), exclusão mútua entre processos (`AnalysisLock` via `fcntl.flock`) e recuperação conservadora de staging abandonado (`recover_abandoned_staging`).
-- `analysis_package.py`: geração, validação de schemas e publicação atômica (staging no mesmo filesystem + `fsync` de arquivos/diretórios + `rename`) do pacote científico `analysis/1`, com proteção contra sobrescrita e reconciliação pós-publicação.
-- `cli.py`: adaptador de linha de comando (`sg001`, `analyze-iq`, `analyze-scientific` com `--reprocess-of` e códigos de saída `0/2/3/4/5`, e `recover-staging`).
+- `lifecycle.py`: máquina de estados operacional (`LifecycleTracker` em `.ops/status/` com `fsync` de arquivo e diretório e registro de `staging_dir_name`), cancelamento cooperativo (`CancellationToken` + `SIGINT`/`SIGTERM`), exclusão mútua entre processos (`AnalysisLock` via `fcntl.flock`), recuperação conservadora de staging abandonado (`recover_abandoned_staging`) e reconciliação conservadora idempotente (`reconcile_abandoned_analyses`).
+- `analysis_package.py`: geração, validação integral de pacotes publicados (`validate_published_analysis_package`) e publicação atômica (staging no mesmo filesystem + `fsync` de arquivos/diretórios + `rename`) do pacote científico `analysis/1`, com proteção contra sobrescrita e reconciliação pós-publicação.
+- `schema_resources.py`: acesso somente leitura aos 4 JSON Schemas canônicos distribuídos com o pacote via `importlib.resources` (com fallback para `schemas/` em instalações editáveis).
+- `cli.py`: adaptador de linha de comando (`sg001`, `analyze-iq`, `analyze-scientific` com `--reprocess-of` e códigos de saída `0/2/3/4/5`, `recover-staging`, `reconcile` e `--version`).
 
 ## Integrações Futuras (Fora do Escopo SG-001)
 

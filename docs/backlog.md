@@ -29,8 +29,29 @@
    - Preservação integral de `spectrum/v1`, `sg001` e `analyze-iq`.
 8. **SG-004.2 — Ciclo de Vida Operacional, Cancelamento, Concorrência, Recuperação e Reprocessamento** *(Concluído)*
    - Máquina operacional em `.ops/status/` (`analysis_lifecycle/1`), cancelamento cooperativo `SIGINT`/`SIGTERM`, `AnalysisLock` via `flock`, `recover_abandoned_staging`, reprocessamento via `--reprocess-of`, códigos de saída `0/2/3/4/5` e preservação dos 6 artefatos `SG-003.2.B`.
-9. **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Pendente)*
-   - Ratificação conjunta de `analysis/1` com o consumidor Java (`impossibles-observatory`), mitigação de RFI e calibração radiométrica (fora do escopo sintético).
+9. **SG-004.2.A — Auditoria Final de Resiliência Operacional e Prontidão para Pré-Release** *(Concluído)*
+   - Validação integral de pacotes publicados (`validate_published_analysis_package`), reconciliação conservadora idempotente (`reconcile_abandoned_analyses` + CLI `reconcile`), fechamento da janela de marcadores de staging (`staging_dir_name`), `fsync` em `.ops/status/` e 6 novos testes determinísticos com subprocessos reais (`91/91` aprovados).
+   - Registro da homologação integrada `impossibles-observatory/docs/homologation-IO-006.md` (ratificação formal conjunta de `analysis/1` ainda pendente).
+   - Auditoria de pré-release concluída sem alteração de versão (`0.1.0`) nem criação de CI/tag.
+
+10. **SG-REL-001 — Engenharia de Release, Empacotamento e CI** *(Concluído)*
+    - Metadados atualizados em `pyproject.toml` e `cli.py` (versão `0.1.0` preservada, URLs oficiais, sem licença atribuída sem autorização).
+    - Empacotamento wheel e sdist configurado com os 4 JSON Schemas canônicos embutidos sem duplicação (`schema_resources.py`, `MANIFEST.in`), validado em ambientes virtuais Python 3.10 limpos e isolados fora do diretório-fonte.
+    - Workflow GitHub Actions criado em `.github/workflows/ci.yml` (pendente de primeira execução remota no GitHub após push autorizado).
+    - Suíte de testes de distribuição (`tests/test_packaging_distribution.py`, `95/95` aprovados).
+
+## Pendências para Pré-Release (SG-REL-002)
+
+- **SG-REL-002 — Ratificação Contratual, Licenciamento e Tag de Pré-Release (Pendente):**
+  - Definição formal de licença pelo responsável do Hydra21 (`LICENSE` e campo `license` em `pyproject.toml`).
+  - Ratificação formal conjunta do contrato `analysis/1` entre `SpaceGhost-Spectrum` e `Impossibles-Observatory` (consolidando a interoperabilidade técnica já demonstrada em `homologation-IO-006.md`).
+  - Execução remota da CI (`.github/workflows/ci.yml`) no GitHub após push/PR autorizado.
+  - Revisão de versão, merge aprovado em `main`, tag anotada e publicação de GitHub Pre-Release.
+
+## Propostas Futuras (Fora do Escopo Atual)
+
+- **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Proposta Futura)*
+  - Mitigação de RFI, correção Doppler/LSR, calibração radiométrica (Kelvin/Jansky) e integração com capturas reais de hardware SDR.
 
 ## Decisões Científicas Pendentes (Sem Aprovação Assumida)
 

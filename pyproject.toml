@@ -5,14 +5,29 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "spaceghost-spectrum"
 version = "0.1.0"
-description = "Motor de análise espectral do ecossistema Hydra21 (incremento SG-001)."
+description = "Motor científico de análise espectral I/Q do ecossistema Hydra21 (contratos capture/1, spectrum/v1 e analysis/1)."
 readme = "README.md"
 requires-python = ">=3.10,<3.11"
+keywords = ["hydra21", "radioastronomy", "dsp", "psd", "sigmf", "spectrum"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Topic :: Scientific/Engineering :: Astronomy",
+    "Topic :: Scientific/Engineering :: Physics",
+]
 dependencies = [
     "numpy==2.2.6",
     "scipy==1.15.3",
     "matplotlib==3.10.9",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Led-ds/spaceghost-spectrum-Python"
+Repository = "https://github.com/Led-ds/spaceghost-spectrum-Python.git"
+Issues = "https://github.com/Led-ds/spaceghost-spectrum-Python/issues"
 
 [project.optional-dependencies]
 dev = [
@@ -23,8 +38,15 @@ dev = [
 [project.scripts]
 spaceghost-spectrum = "spaceghost_spectrum.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["spaceghost_spectrum", "spaceghost_spectrum.schemas"]
+
+[tool.setuptools.package-dir]
+"" = "src"
+"spaceghost_spectrum.schemas" = "schemas"
+
+[tool.setuptools.package-data]
+"spaceghost_spectrum.schemas" = ["*.json"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
