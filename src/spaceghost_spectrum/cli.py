@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
-from spaceghost_spectrum.analysis_package import publish_analysis_package
 from spaceghost_spectrum.export import (
     export_iq_analysis_metadata,
     export_preserved_inputs,
@@ -14,6 +14,18 @@ from spaceghost_spectrum.export import (
     render_sg001_comparison_png,
 )
 from spaceghost_spectrum.iq_input import DEFAULT_STREAM_CHUNK_BYTES
+from spaceghost_spectrum.lifecycle import (
+    EXIT_CANCELLED,
+    EXIT_INPUT_OR_CONFLICT_ERROR,
+    EXIT_INTEGRITY_OR_IO_ERROR,
+    EXIT_PROCESSING_ERROR,
+    EXIT_SUCCESS,
+    AnalysisCancelledError,
+    AnalysisConcurrencyError,
+    CancellationToken,
+    install_signal_handlers,
+    recover_abandoned_staging,
+)
 from spaceghost_spectrum.orchestration import (
     SG001_DEFAULT_SEED,
     SG001_DETECTION_THRESHOLD_DB,
@@ -21,7 +33,7 @@ from spaceghost_spectrum.orchestration import (
     SG001_NOISE_POWER,
     SG001_TONE_AMPLITUDE,
     analyze_iq_session,
-    run_scientific_analysis_on_iq_session,
+    execute_managed_scientific_analysis,
     run_sg001_suite,
 )
 
@@ -167,6 +179,29 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_STREAM_CHUNK_BYTES,
         help=f"Buffer de leitura incremental em bytes (padrão: {DEFAULT_STREAM_CHUNK_BYTES}).",
     )
+    sci_parser.add_argument(
+        "--reprocess-of",
+        type=str,
+        default=None,
+        help="Identificador de uma análise anterior para registrar reprocessamento rastreável.",
+    )
+
+    rec_parser = subparsers.add_parser(
+        "recover-staging",
+        help="Remove apenas diretórios de staging comprovadamente abandonados em --output-dir.",
+    )
+    rec_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="Diretório raiz onde os pacotes analysis/1 são publicados.",
+    )
+    rec_parser.add_argument(
+        "--analysis-id",
+        type=str,
+        default=None,
+        help="Opcional: restringe a recuperação exatamente a este analysis_id.",
+    )
     return parser
 
 
@@ -269,27 +304,59 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "analyze-scientific":
-        sci_res = run_scientific_analysis_on_iq_session(
-            args.session_dir,
-            analysis_id=args.analysis_id,
-            fft_size=args.fft_size,
-            overlap_samples=args.overlap_samples,
-            chunk_bytes=args.chunk_bytes,
-        )
-        pkg = publish_analysis_package(sci_res, args.output_dir)
-        print("SpaceGhost-Spectrum — Pacote Científico analysis/1 (SG-004.1)")
+        token = CancellationToken()
+        with install_signal_handlers(token):
+            try:
+                sci_res, pkg, tracker = execute_managed_scientific_analysis(
+                    args.session_dir,
+                    args.output_dir,
+                    analysis_id=args.analysis_id,
+                    reprocess_of=args.reprocess_of,
+                    fft_size=args.fft_size,
+                    overlap_samples=args.overlap_samples,
+                    chunk_bytes=args.chunk_bytes,
+                    cancellation_token=token,
+                )
+            except AnalysisCancelledError as exc:
+                print(f"[CANCELLED] Análise cancelada cooperativamente: {exc}", file=sys.stderr)
+                return EXIT_CANCELLED
+            except (FileExistsError, FileNotFoundError, AnalysisConcurrencyError) as exc:
+                print(f"[INPUT/CONFLICT] {exc}", file=sys.stderr)
+                return EXIT_INPUT_OR_CONFLICT_ERROR
+            except (ValueError, OSError) as exc:
+                print(f"[INTEGRITY/IO] {exc}", file=sys.stderr)
+                return EXIT_INTEGRITY_OR_IO_ERROR
+            except Exception as exc:
+                print(f"[PROCESSING_ERROR] {exc}", file=sys.stderr)
+                return EXIT_PROCESSING_ERROR
+
+        print("SpaceGhost-Spectrum — Pacote Científico analysis/1 (SG-004.2)")
         print(
             f"Análise: {pkg.analysis_id} | sessão={sci_res.session_id} | "
-            f"operacional={sci_res.detection.operational_status.value} | "
-            f"científico={sci_res.detection.scientific_outcome.value} | "
+            f"estado_operacional={tracker.state.value} | "
+            f"resultado_científico={sci_res.detection.scientific_outcome.value} | "
             f"candidatos={len(sci_res.detection.candidates)}"
         )
+        if tracker.parent_analysis_id is not None:
+            print(f"Reprocessamento rastreável de: {tracker.parent_analysis_id}")
         print(
             f"Pacote publicado atomicamente em: {pkg.package_dir}\n"
             f"  manifest={pkg.manifest_path.name} | spectrum={pkg.spectrum_csv_path.name} | "
-            f"quality={pkg.quality_json_path.name} | candidates={pkg.candidates_json_path.name}"
+            f"quality={pkg.quality_json_path.name} | candidates={pkg.candidates_json_path.name}\n"
+            f"  status_operacional={tracker.status_path}"
         )
-        return 0
+        return EXIT_SUCCESS
+
+    if args.command == "recover-staging":
+        report = recover_abandoned_staging(args.output_dir, target_analysis_id=args.analysis_id)
+        print(
+            f"Recuperação de staging em {args.output_dir}: "
+            f"removidos={len(report.removed_abandoned)} | "
+            f"ativos_preservados={len(report.skipped_active)} | "
+            f"propriedade_nao_comprovada={len(report.skipped_unproven_ownership)} | "
+            f"outras_analises={len(report.skipped_other_analysis)}"
+        )
+        return EXIT_SUCCESS
 
     parser.error(f"Comando desconhecido: {args.command}")
     return 2

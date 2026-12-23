@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from spaceghost_spectrum.dsp import LinearPowerSpectrumAccumulator
+from spaceghost_spectrum.lifecycle import CancellationToken
 from spaceghost_spectrum.models import (
     IqSegmentDescriptor,
     IqSessionDescriptor,
@@ -844,11 +846,14 @@ def stream_verified_iq_to_psd_accumulator(
     *,
     chunk_bytes: int = DEFAULT_STREAM_CHUNK_BYTES,
     clipping_limit: float = 0.999,
+    cancellation_token: CancellationToken | None = None,
+    progress_callback: Callable[[int, int, int, int], None] | None = None,
 ) -> dict[str, Any]:
     """Lê segmentos CU8 em streaming, valida SHA-256/SHA-512 e alimenta `BilateralPsdAccumulator`.
 
     Retorna métricas no domínio do tempo computadas em passada única (sem carregar o arquivo
     inteiro em RAM): contagem de amostras, fração de clipping digital, max_abs, média e variância.
+    Verifica `cancellation_token` cooperativamente a cada chunk e entre segmentos.
     """
     if not _is_positive_int(chunk_bytes) or chunk_bytes < CU8_BYTES_PER_SAMPLE:
         raise ValueError("chunk_bytes deve ser um inteiro >= 2.")
@@ -864,8 +869,11 @@ def stream_verified_iq_to_psd_accumulator(
     sum_real = 0.0
     sum_imag = 0.0
     sum_abs2 = 0.0
+    total_segments = len(descriptor.segments)
 
-    for seg in descriptor.segments:
+    for seg_idx, seg in enumerate(descriptor.segments):
+        if cancellation_token is not None:
+            cancellation_token.check_cancelled()
         seg_sha256 = hashlib.sha256()
         seg_sha512 = hashlib.sha512()
         seg_bytes_read = 0
@@ -873,6 +881,8 @@ def stream_verified_iq_to_psd_accumulator(
 
         with seg.data_path.open("rb") as fh:
             while True:
+                if cancellation_token is not None:
+                    cancellation_token.check_cancelled()
                 chunk = fh.read(aligned_chunk_bytes)
                 if not chunk:
                     break
@@ -922,6 +932,11 @@ def stream_verified_iq_to_psd_accumulator(
             raise ValueError(f"Falha de integridade SHA-256 em {seg.data_path.name}.")
         if seg_sha512.hexdigest() != seg.expected_sha512:
             raise ValueError(f"Falha de integridade SHA-512 em {seg.data_path.name}.")
+
+        if progress_callback is not None:
+            progress_callback(
+                global_bytes_read, descriptor.total_bytes, seg_idx + 1, total_segments
+            )
 
     if global_bytes_read != descriptor.total_bytes:
         raise ValueError("Total global de bytes lidos diverge de manifest.total_bytes.")

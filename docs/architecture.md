@@ -35,8 +35,9 @@ Adaptadores de Saída (export.py)
 - `evaluation.py`: avaliador estatístico separado do detector (guarda de sementes `DEV`/`VAL`, associação candidato↔verdade, métricas por espectro completo, Clopper–Pearson 95% e curva ROC).
 - `orchestration.py`: composição explícita do experimento `SG-001` (3 casos) preservando todas as entradas e derivados.
 - `export.py`: validação estrita e serialização JSON `spectrum/v1` sem `NaN`/`Infinity` (`allow_nan=False`), preservação de amostras brutas em `.npz` e geração de gráfico comparativo PNG sem exigir servidor gráfico.
-- `analysis_package.py`: geração, validação de schemas e publicação atômica (staging no mesmo filesystem + `fsync` + `rename`) do pacote científico `analysis/1` (`analysis-manifest.json`, `spectrum.csv`, `quality.json`, `candidates.json`), com proteção contra sobrescrita e sem auto-hash do manifesto.
-- `cli.py`: adaptador de linha de comando (`sg001`, `analyze-iq` para `spectrum/v1` e `analyze-scientific` para `analysis/1`).
+- `lifecycle.py`: máquina de estados operacional (`LifecycleTracker` em `.ops/status/`), cancelamento cooperativo (`CancellationToken` + `SIGINT`/`SIGTERM`), exclusão mútua entre processos (`AnalysisLock` via `fcntl.flock`) e recuperação conservadora de staging abandonado (`recover_abandoned_staging`).
+- `analysis_package.py`: geração, validação de schemas e publicação atômica (staging no mesmo filesystem + `fsync` de arquivos/diretórios + `rename`) do pacote científico `analysis/1`, com proteção contra sobrescrita e reconciliação pós-publicação.
+- `cli.py`: adaptador de linha de comando (`sg001`, `analyze-iq`, `analyze-scientific` com `--reprocess-of` e códigos de saída `0/2/3/4/5`, e `recover-staging`).
 
 ## Integrações Futuras (Fora do Escopo SG-001)
 

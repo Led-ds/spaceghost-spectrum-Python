@@ -14,7 +14,9 @@ anteriores jamais sejam sobrescritas.
 
 from __future__ import annotations
 
+import contextlib
 import csv
+import fcntl
 import hashlib
 import json
 import math
@@ -24,6 +26,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -37,6 +40,15 @@ from spaceghost_spectrum import __version__
 from spaceghost_spectrum.experimental_detection import (
     EXPERIMENTAL_DETECTOR_VERSION,
     ExperimentalDetectionResult,
+)
+from spaceghost_spectrum.lifecycle import (
+    STAGING_LOCK_FILE,
+    STAGING_OWNER_FILE,
+    AnalysisLock,
+    CancellationToken,
+    LifecycleState,
+    LifecycleTracker,
+    fsync_directory,
 )
 from spaceghost_spectrum.models import IqSessionDescriptor
 from spaceghost_spectrum.psd import PSD_ESTIMATOR_VERSION, PSD_UNITS, BilateralPsdResult
@@ -426,214 +438,297 @@ def _write_json_strict(path: Path, payload: dict[str, Any]) -> None:
 def publish_analysis_package(
     result: ScientificAnalysisResult,
     output_root: Path,
+    *,
+    cancellation_token: CancellationToken | None = None,
+    tracker: LifecycleTracker | None = None,
+    run_token: str | None = None,
+    acquire_lock: bool = True,
+    before_publish_hook: Callable[[Path], None] | None = None,
+    after_publish_hook: Callable[[Path], None] | None = None,
 ) -> PublishedAnalysisPackage:
     """Grava produtos `analysis/1` em staging no mesmo filesystem e publica atomicamente.
 
-    Garantias:
-    - Proteção contra colisão: levanta `FileExistsError` se `<output_root>/<analysis_id>` existir.
-    - Sem publicação parcial: qualquer falha limpa o diretório de staging preservando o destino.
-    - Integridade: calcula SHA-256 de `spectrum.csv`, `quality.json` e `candidates.json` antes
-      de gravar e validar `analysis-manifest.json`.
+    Garantias operacionais:
+    - Exclusão mútua entre processos via `AnalysisLock` (`fcntl.flock`) por `analysis_id`.
+    - Proteção contra colisão: levanta `FileExistsError` se `<output_root>/<analysis_id>` existir
+      (inclusive diretório vazio ou arquivo inesperado), preservando resultados anteriores.
+    - Marcador de propriedade `.staging-owner.json` e `.staging.lock` durante staging para
+      recuperação conservadora de diretórios abandonados (removidos antes do `rename`).
+    - Ponto de publicação definitivo: `staging_dir.rename(final_dir)`. Cancelamentos antes
+      deste ponto removem o staging; sinais ou falhas após este ponto preservam o pacote
+      publicado reconciliando o estado em disco.
     """
     validate_analysis_id(result.analysis_id)
     root = Path(output_root)
     root.mkdir(parents=True, exist_ok=True)
-    final_dir = root / result.analysis_id
-    if final_dir.exists():
-        raise FileExistsError(
-            f"Diretório de análise já existe (sobrescrita proibida): {final_dir}"
-        )
+    effective_run_token = (
+        run_token or (tracker.run_token if tracker is not None else secrets.token_hex(8))
+    )
 
-    staging_dir = root / f".tmp-analysis-{result.analysis_id}-{secrets.token_hex(6)}"
-    staging_dir.mkdir(parents=True, exist_ok=False)
+    lock_cm = (
+        AnalysisLock(root, result.analysis_id, effective_run_token)
+        if acquire_lock
+        else contextlib.nullcontext()
+    )
 
-    try:
-        spectrum_path = staging_dir / "spectrum.csv"
-        quality_path = staging_dir / "quality.json"
-        candidates_path = staging_dir / "candidates.json"
-        manifest_path = staging_dir / "analysis-manifest.json"
+    with lock_cm:
+        final_dir = root / result.analysis_id
+        if final_dir.exists() or final_dir.is_symlink():
+            raise FileExistsError(
+                f"Destino de análise já existe (sobrescrita proibida): {final_dir}"
+            )
 
-        # 1. Grava os três produtos científicos
-        _serialize_spectrum_csv(result, spectrum_path)
-        _fsync_file(spectrum_path)
+        if cancellation_token is not None:
+            cancellation_token.check_cancelled()
+        if tracker is not None:
+            tracker.transition(LifecycleState.EXPORTING)
 
-        quality_payload = build_quality_v1_payload(result)
-        _write_json_strict(quality_path, quality_payload)
+        staging_dir = root / f".tmp-analysis-{result.analysis_id}-{secrets.token_hex(6)}"
+        staging_dir.mkdir(parents=True, exist_ok=False)
+        staging_lock_fd: int | None = None
+        published = False
 
-        candidates_payload = build_candidates_v1_payload(result)
-        _write_json_strict(candidates_path, candidates_payload)
+        try:
+            # Registra prova de propriedade e lock vivo do staging para recuperação segura
+            owner_path = staging_dir / STAGING_OWNER_FILE
+            lock_path = staging_dir / STAGING_LOCK_FILE
+            staging_lock_fd = os.open(str(lock_path), os.O_CREAT | os.O_RDWR, 0o644)
+            fcntl.flock(staging_lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            owner_path.write_text(
+                json.dumps(
+                    {
+                        "analysis_id": result.analysis_id,
+                        "run_token": effective_run_token,
+                        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+                    },
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            _fsync_file(owner_path)
 
-        # 2. Calcula hashes SHA-256 dos produtos gravados
-        def _art_entry(p: Path, media_type: str, desc: str, units: str | None) -> dict[str, Any]:
-            raw = p.read_bytes()
-            return {
-                "path": p.name,
-                "media_type": media_type,
-                "sha256": hashlib.sha256(raw).hexdigest(),
-                "byte_count": len(raw),
-                "description": desc,
-                "units": units,
-            }
+            spectrum_path = staging_dir / "spectrum.csv"
+            quality_path = staging_dir / "quality.json"
+            candidates_path = staging_dir / "candidates.json"
+            manifest_path = staging_dir / "analysis-manifest.json"
 
-        artifacts = [
-            _art_entry(
-                spectrum_path,
-                "text/csv",
-                "PSD bilateral média linear (janela Hann periódica)",
-                result.psd.units,
-            ),
-            _art_entry(
-                quality_path,
-                "application/json",
-                "Relatório de qualidade científica, máscaras e alertas",
-                None,
-            ),
-            _art_entry(
-                candidates_path,
-                "application/json",
-                "Candidatos espectrais descritivos (sem classificação astrofísica)",
-                "Hz / robust_z_score_sigma",
-            ),
-        ]
+            # 1. Grava os três produtos científicos verificando cancelamento entre arquivos
+            _serialize_spectrum_csv(result, spectrum_path)
+            _fsync_file(spectrum_path)
+            if cancellation_token is not None:
+                cancellation_token.check_cancelled()
 
-        # 3. Monta e valida analysis-manifest.json
-        cfg_dict = asdict(result.detection.config)
-        config_sha256 = hashlib.sha256(
-            json.dumps(
-                {
-                    "sample_rate_hz": result.psd.sample_rate_hz,
-                    "fft_size": result.psd.fft_size,
-                    "overlap_samples": result.psd.overlap_samples,
-                    "window_name": result.psd.window_name,
-                    "detector_config": cfg_dict,
-                },
-                sort_keys=True,
-                allow_nan=False,
-            ).encode("utf-8")
-        ).hexdigest()
+            quality_payload = build_quality_v1_payload(result)
+            _write_json_strict(quality_path, quality_payload)
+            if cancellation_token is not None:
+                cancellation_token.check_cancelled()
 
-        sess = result.session
-        segment_hashes = (
-            [
-                {
-                    "index": seg.index,
-                    "name": seg.name,
-                    "sha256": seg.expected_sha256,
-                    "sha512": seg.expected_sha512,
+            candidates_payload = build_candidates_v1_payload(result)
+            _write_json_strict(candidates_path, candidates_payload)
+            if cancellation_token is not None:
+                cancellation_token.check_cancelled()
+
+            # 2. Calcula hashes SHA-256 dos produtos gravados
+            def _art_entry(
+                p: Path, media_type: str, desc: str, units: str | None
+            ) -> dict[str, Any]:
+                raw = p.read_bytes()
+                return {
+                    "path": p.name,
+                    "media_type": media_type,
+                    "sha256": hashlib.sha256(raw).hexdigest(),
+                    "byte_count": len(raw),
+                    "description": desc,
+                    "units": units,
                 }
-                for seg in sess.segments
+
+            artifacts = [
+                _art_entry(
+                    spectrum_path,
+                    "text/csv",
+                    "PSD bilateral média linear (janela Hann periódica)",
+                    result.psd.units,
+                ),
+                _art_entry(
+                    quality_path,
+                    "application/json",
+                    "Relatório de qualidade científica, máscaras e alertas",
+                    None,
+                ),
+                _art_entry(
+                    candidates_path,
+                    "application/json",
+                    "Candidatos espectrais descritivos (sem classificação astrofísica)",
+                    "Hz / robust_z_score_sigma",
+                ),
             ]
-            if sess is not None
-            else []
-        )
 
-        q = result.detection.quality_report
-        dc_policy = (
-            f"masked_within_plus_minus_{result.detection.config.dc_mask_half_width_hz}Hz"
-            if result.detection.config.mask_dc
-            else "none"
-        )
-        manifest_payload: dict[str, Any] = {
-            "schema_version": SCHEMA_VERSION_ANALYSIS_V1,
-            "analysis_id": result.analysis_id,
-            "session_id": result.session_id,
-            "operational_status": result.detection.operational_status.value,
-            "scientific_outcome": result.detection.scientific_outcome.value,
-            "created_at_utc": result.created_at_utc,
-            "completed_at_utc": result.completed_at_utc,
-            "provenance": {
-                "source_session_ref": result.source_session_ref,
-                "input_contract_version": result.input_contract_version,
-                "ingestion_modality": result.ingestion_modality,
-                "scientific_origin": result.scientific_origin,
-                "capture_manifest_sha256": result.capture_manifest_sha256,
-                "raw_data_sha256": sess.sha256 if sess is not None else None,
-                "raw_data_sha512": sess.sha512 if sess is not None else None,
-                "segment_count": len(sess.segments) if sess is not None else 0,
-                "segment_hashes": segment_hashes,
-                "software": {
-                    "name": "spaceghost-spectrum",
-                    "version": __version__,
-                    "git_commit": _get_git_commit(),
-                },
-                "dependencies": {
-                    "python": sys.version.split()[0],
-                    "numpy": np.__version__,
-                    "scipy": scipy.__version__,
-                    "matplotlib": matplotlib.__version__,
-                },
-            },
-            "parameters": {
-                "sample_rate_hz": float(result.psd.sample_rate_hz),
-                "fft_size": int(result.psd.fft_size),
-                "overlap_samples": int(result.psd.overlap_samples),
-                "step_samples": int(result.psd.step_samples),
-                "window_name": result.psd.window_name,
-                "dc_policy": dc_policy,
-                "estimator_version": result.psd.estimator_version,
-                "normalization": result.psd.normalization,
-                "averaging": "linear_power_mean",
-                "units": result.psd.units,
-                "bin_spacing_hz": float(result.psd.bin_spacing_hz),
-                "enbw_bins": float(result.psd.enbw_bins),
-                "enbw_hz": float(result.psd.enbw_hz),
-                "samples_processed": int(result.psd.samples_processed),
-                "samples_discarded_tail": int(result.psd.samples_discarded_tail),
-                "valid_windows": int(result.psd.num_segments),
-                "search_region_hz": [
-                    float(result.detection.config.search_min_hz),
-                    float(result.detection.config.search_max_hz),
-                ],
-                "detector_version": EXPERIMENTAL_DETECTOR_VERSION,
-                "detector_config": cfg_dict,
-                "config_sha256": config_sha256,
-            },
-            "references": {
-                "center_frequency_hz": (
-                    float(result.center_frequency_hz)
-                    if result.center_frequency_hz is not None
-                    else None
-                ),
-                "frequency_axis_kind": (
-                    "absolute_observed_hz"
-                    if result.center_frequency_hz is not None
-                    else "relative_baseband_hz"
-                ),
-                "frequency_reference": (
-                    "TOPOCENTRIC_UNCORRECTED"
-                    if result.center_frequency_hz is not None
-                    else "UNKNOWN"
-                ),
-                "rest_frequency_hz": HI_REST_FREQUENCY_HZ,
-                "doppler_correction": "NONE",
-            },
-            "quality": {
-                "is_scientifically_valid": q.is_scientifically_valid,
-                "quality_status": result.detection.operational_status.value,
-                "warnings": [i.code for i in q.issues if i.severity == "warning"],
-                "errors": [i.code for i in q.issues if i.severity == "error"],
-                "effective_segments": int(result.psd.num_segments),
-                "excluded_segments": 0,
-                "mask_summary": quality_payload["mask_summary"],
-            },
-            "result": {
+            # 3. Monta e valida analysis-manifest.json
+            cfg_dict = asdict(result.detection.config)
+            config_sha256 = hashlib.sha256(
+                json.dumps(
+                    {
+                        "sample_rate_hz": result.psd.sample_rate_hz,
+                        "fft_size": result.psd.fft_size,
+                        "overlap_samples": result.psd.overlap_samples,
+                        "window_name": result.psd.window_name,
+                        "detector_config": cfg_dict,
+                    },
+                    sort_keys=True,
+                    allow_nan=False,
+                ).encode("utf-8")
+            ).hexdigest()
+
+            sess = result.session
+            segment_hashes = (
+                [
+                    {
+                        "index": seg.index,
+                        "name": seg.name,
+                        "sha256": seg.expected_sha256,
+                        "sha512": seg.expected_sha512,
+                    }
+                    for seg in sess.segments
+                ]
+                if sess is not None
+                else []
+            )
+
+            q = result.detection.quality_report
+            dc_policy = (
+                f"masked_within_plus_minus_{result.detection.config.dc_mask_half_width_hz}Hz"
+                if result.detection.config.mask_dc
+                else "none"
+            )
+            manifest_payload: dict[str, Any] = {
+                "schema_version": SCHEMA_VERSION_ANALYSIS_V1,
+                "analysis_id": result.analysis_id,
+                "session_id": result.session_id,
+                "operational_status": result.detection.operational_status.value,
                 "scientific_outcome": result.detection.scientific_outcome.value,
-                "candidate_count": int(candidates_payload["candidate_count"]),
-                "detector_version": EXPERIMENTAL_DETECTOR_VERSION,
-            },
-            "artifacts": artifacts,
-            "limitations": _build_limitations(result),
-        }
-        validate_analysis_manifest_v1(manifest_payload)
-        _write_json_strict(manifest_path, manifest_payload)
+                "created_at_utc": result.created_at_utc,
+                "completed_at_utc": result.completed_at_utc,
+                "provenance": {
+                    "source_session_ref": result.source_session_ref,
+                    "input_contract_version": result.input_contract_version,
+                    "ingestion_modality": result.ingestion_modality,
+                    "scientific_origin": result.scientific_origin,
+                    "capture_manifest_sha256": result.capture_manifest_sha256,
+                    "raw_data_sha256": sess.sha256 if sess is not None else None,
+                    "raw_data_sha512": sess.sha512 if sess is not None else None,
+                    "segment_count": len(sess.segments) if sess is not None else 0,
+                    "segment_hashes": segment_hashes,
+                    "software": {
+                        "name": "spaceghost-spectrum",
+                        "version": __version__,
+                        "git_commit": _get_git_commit(),
+                    },
+                    "dependencies": {
+                        "python": sys.version.split()[0],
+                        "numpy": np.__version__,
+                        "scipy": scipy.__version__,
+                        "matplotlib": matplotlib.__version__,
+                    },
+                },
+                "parameters": {
+                    "sample_rate_hz": float(result.psd.sample_rate_hz),
+                    "fft_size": int(result.psd.fft_size),
+                    "overlap_samples": int(result.psd.overlap_samples),
+                    "step_samples": int(result.psd.step_samples),
+                    "window_name": result.psd.window_name,
+                    "dc_policy": dc_policy,
+                    "estimator_version": result.psd.estimator_version,
+                    "normalization": result.psd.normalization,
+                    "averaging": "linear_power_mean",
+                    "units": result.psd.units,
+                    "bin_spacing_hz": float(result.psd.bin_spacing_hz),
+                    "enbw_bins": float(result.psd.enbw_bins),
+                    "enbw_hz": float(result.psd.enbw_hz),
+                    "samples_processed": int(result.psd.samples_processed),
+                    "samples_discarded_tail": int(result.psd.samples_discarded_tail),
+                    "valid_windows": int(result.psd.num_segments),
+                    "search_region_hz": [
+                        float(result.detection.config.search_min_hz),
+                        float(result.detection.config.search_max_hz),
+                    ],
+                    "detector_version": EXPERIMENTAL_DETECTOR_VERSION,
+                    "detector_config": cfg_dict,
+                    "config_sha256": config_sha256,
+                },
+                "references": {
+                    "center_frequency_hz": (
+                        float(result.center_frequency_hz)
+                        if result.center_frequency_hz is not None
+                        else None
+                    ),
+                    "frequency_axis_kind": (
+                        "absolute_observed_hz"
+                        if result.center_frequency_hz is not None
+                        else "relative_baseband_hz"
+                    ),
+                    "frequency_reference": (
+                        "TOPOCENTRIC_UNCORRECTED"
+                        if result.center_frequency_hz is not None
+                        else "UNKNOWN"
+                    ),
+                    "rest_frequency_hz": HI_REST_FREQUENCY_HZ,
+                    "doppler_correction": "NONE",
+                },
+                "quality": {
+                    "is_scientifically_valid": q.is_scientifically_valid,
+                    "quality_status": result.detection.operational_status.value,
+                    "warnings": [i.code for i in q.issues if i.severity == "warning"],
+                    "errors": [i.code for i in q.issues if i.severity == "error"],
+                    "effective_segments": int(result.psd.num_segments),
+                    "excluded_segments": 0,
+                    "mask_summary": quality_payload["mask_summary"],
+                },
+                "result": {
+                    "scientific_outcome": result.detection.scientific_outcome.value,
+                    "candidate_count": int(candidates_payload["candidate_count"]),
+                    "detector_version": EXPERIMENTAL_DETECTOR_VERSION,
+                },
+                "artifacts": artifacts,
+                "limitations": _build_limitations(result),
+            }
+            validate_analysis_manifest_v1(manifest_payload)
+            _write_json_strict(manifest_path, manifest_payload)
 
-        # 4. Verificação final contra corrida e rename atômico no mesmo filesystem
-        if final_dir.exists():
-            raise FileExistsError(f"Diretório de destino criado concorrentemente: {final_dir}")
-        staging_dir.rename(final_dir)
-    except Exception:
-        shutil.rmtree(staging_dir, ignore_errors=True)
-        raise
+            if before_publish_hook is not None:
+                before_publish_hook(staging_dir)
+
+            # 4. Última verificação cooperativa antes do ponto definitivo de publicação
+            if cancellation_token is not None:
+                cancellation_token.check_cancelled()
+            if tracker is not None:
+                tracker.transition(LifecycleState.PUBLISHING)
+
+            # Remove marcadores internos de staging antes do rename para manter pacote canônico
+            owner_path.unlink(missing_ok=True)
+            if staging_lock_fd is not None:
+                os.close(staging_lock_fd)
+                staging_lock_fd = None
+            lock_path.unlink(missing_ok=True)
+            fsync_directory(staging_dir)
+
+            if final_dir.exists() or final_dir.is_symlink():
+                raise FileExistsError(f"Destino de análise já existe: {final_dir}")
+
+            # PONTO DE PUBLICAÇÃO DEFINITIVO (rename atômico POSIX no mesmo filesystem)
+            staging_dir.rename(final_dir)
+            published = True
+            fsync_directory(root)
+
+            if after_publish_hook is not None:
+                after_publish_hook(final_dir)
+        except Exception:
+            if staging_lock_fd is not None:
+                os.close(staging_lock_fd)
+                staging_lock_fd = None
+            if not published:
+                shutil.rmtree(staging_dir, ignore_errors=True)
+            raise
 
     return PublishedAnalysisPackage(
         analysis_id=result.analysis_id,

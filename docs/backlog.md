@@ -27,8 +27,8 @@
 7. **SG-004.1 — Contrato Científico `analysis/1`, Produtos Versionados e Publicação Atômica** *(Concluído)*
    - Schemas JSON (`analysis.v1`, `quality.v1`, `candidates.v1`), módulo `analysis_package.py`, subcomando CLI `analyze-scientific`, publicação atômica com staging e preservação durável das evidências `SG-003.2.B` em `docs/reports/sg003_2b_validation/`.
    - Preservação integral de `spectrum/v1`, `sg001` e `analyze-iq`.
-8. **SG-004.2 — Cancelamento Controlado, Logs Estruturados e Reprocessamento** *(Pendente)*
-   - Códigos de retorno padronizados (`RA21-DM-001` §7.4), cancelamento cooperativo sem publicação parcial e reprocessamento auditável.
+8. **SG-004.2 — Ciclo de Vida Operacional, Cancelamento, Concorrência, Recuperação e Reprocessamento** *(Concluído)*
+   - Máquina operacional em `.ops/status/` (`analysis_lifecycle/1`), cancelamento cooperativo `SIGINT`/`SIGTERM`, `AnalysisLock` via `flock`, `recover_abandoned_staging`, reprocessamento via `--reprocess-of`, códigos de saída `0/2/3/4/5` e preservação dos 6 artefatos `SG-003.2.B`.
 9. **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Pendente)*
    - Ratificação conjunta de `analysis/1` com o consumidor Java (`impossibles-observatory`), mitigação de RFI e calibração radiométrica (fora do escopo sintético).
 

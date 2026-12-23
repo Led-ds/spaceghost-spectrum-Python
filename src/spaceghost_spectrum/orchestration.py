@@ -10,8 +10,10 @@ import numpy as np
 from numpy.typing import NDArray
 
 from spaceghost_spectrum.analysis_package import (
+    PublishedAnalysisPackage,
     ScientificAnalysisResult,
     generate_analysis_id,
+    publish_analysis_package,
     validate_analysis_id,
 )
 from spaceghost_spectrum.detection import detect_spectral_candidate
@@ -25,6 +27,13 @@ from spaceghost_spectrum.iq_input import (
     inspect_iq_session,
     stream_verified_iq_to_accumulator,
     stream_verified_iq_to_psd_accumulator,
+)
+from spaceghost_spectrum.lifecycle import (
+    AnalysisCancelledError,
+    AnalysisLock,
+    CancellationToken,
+    LifecycleState,
+    LifecycleTracker,
 )
 from spaceghost_spectrum.models import (
     DetectionParams,
@@ -462,4 +471,173 @@ def run_scientific_analysis_on_samples(
         input_contract_version="synthetic_direct",
         source_session_ref=session_id,
     )
+
+
+def execute_managed_scientific_analysis(
+    session_dir: Path,
+    output_root: Path,
+    *,
+    analysis_id: str | None = None,
+    reprocess_of: str | None = None,
+    fft_size: int = SG001_FFT_SIZE,
+    overlap_samples: int = 0,
+    detector_config: ExperimentalDetectorConfig | None = None,
+    chunk_bytes: int = DEFAULT_STREAM_CHUNK_BYTES,
+    cancellation_token: CancellationToken | None = None,
+) -> tuple[ScientificAnalysisResult, PublishedAnalysisPackage, LifecycleTracker]:
+    """Executa análise científica `analysis/1` com ciclo de vida completo, lock e cancelamento.
+
+    Fluxo operacional:
+    1. Reserva exclusiva por `analysis_id` (`AnalysisLock` via `flock`).
+    2. Validação de colisão e de `reprocess_of` (quando reprocessamento).
+    3. `VALIDATING` -> `PROCESSING` (streaming com progresso) -> `EXPORTING` -> `PUBLISHING`.
+    4. Reconciliação pós-publicação: se um sinal de cancelamento chegar após o `rename`,
+       preserva o pacote publicado e registra `COMPLETED_AFTER_CANCEL_SIGNAL`.
+    """
+    resolved_id = analysis_id if analysis_id is not None else generate_analysis_id("analysis")
+    validate_analysis_id(resolved_id)
+
+    root = Path(output_root)
+    root.mkdir(parents=True, exist_ok=True)
+
+    if reprocess_of is not None:
+        validate_analysis_id(reprocess_of)
+        if reprocess_of == resolved_id:
+            raise ValueError(
+                "Reprocessamento exige novo analysis_id distinto de --reprocess-of."
+            )
+        prev_manifest = root / reprocess_of / "analysis-manifest.json"
+        if not prev_manifest.is_file():
+            raise FileNotFoundError(
+                f"Análise anterior referenciada em --reprocess-of não encontrada: {prev_manifest}"
+            )
+
+    token = cancellation_token if cancellation_token is not None else CancellationToken()
+    tracker: LifecycleTracker | None = None
+
+    with AnalysisLock(root, resolved_id, run_token=f"run-{resolved_id}") as lock:
+        final_dir = root / resolved_id
+        if final_dir.exists() or final_dir.is_symlink():
+            raise FileExistsError(
+                f"Diretório de análise já existe (sobrescrita proibida): {final_dir}"
+            )
+
+        tracker = LifecycleTracker(
+            root,
+            analysis_id=resolved_id,
+            session_id="pending",
+            run_token=lock._run_token,
+            parent_analysis_id=reprocess_of,
+        )
+
+        try:
+            tracker.transition(LifecycleState.VALIDATING)
+            token.check_cancelled()
+            descriptor = inspect_iq_session(session_dir)
+            tracker.session_id = descriptor.session_id
+            manifest_sha256 = hashlib.sha256(descriptor.manifest_path.read_bytes()).hexdigest()
+            token.check_cancelled()
+
+            tracker.transition(LifecycleState.PROCESSING)
+            created_utc = datetime.now(timezone.utc).isoformat()
+            psd_cfg = PsdConfig(
+                sample_rate_hz=descriptor.sample_rate_hz,
+                fft_size=fft_size,
+                overlap_samples=overlap_samples,
+                window_name="hann_periodic",
+            )
+            accumulator = BilateralPsdAccumulator(psd_cfg)
+            time_stats = stream_verified_iq_to_psd_accumulator(
+                descriptor,
+                accumulator,
+                chunk_bytes=chunk_bytes,
+                cancellation_token=token,
+                progress_callback=lambda b, tb, s, ts: tracker.update_progress(
+                    bytes_processed=b,
+                    total_bytes=tb,
+                    segments_processed=s,
+                    total_segments=ts,
+                ),
+            )
+            token.check_cancelled()
+            psd_result = accumulator.finalize()
+
+            is_synth = descriptor.provenance_origin == "synthetic"
+            q_report = _evaluate_streaming_time_quality(
+                time_stats,
+                num_valid_blocks=psd_result.num_segments,
+                center_frequency_hz=descriptor.center_frequency_hz,
+                utc_start=descriptor.utc_start,
+                is_synthetic=is_synth,
+            )
+            det_res = detect_experimental_candidates(
+                psd_result,
+                config=detector_config,
+                quality_report=q_report,
+                center_frequency_hz=descriptor.center_frequency_hz,
+                utc_start=descriptor.utc_start,
+                is_synthetic=is_synth,
+            )
+            completed_utc = datetime.now(timezone.utc).isoformat()
+
+            sci_res = ScientificAnalysisResult(
+                analysis_id=resolved_id,
+                session_id=descriptor.session_id,
+                created_at_utc=created_utc,
+                completed_at_utc=completed_utc,
+                psd=psd_result,
+                detection=det_res,
+                session=descriptor,
+                capture_manifest_sha256=manifest_sha256,
+                center_frequency_hz=descriptor.center_frequency_hz,
+                ingestion_modality=descriptor.source_kind,
+                scientific_origin=descriptor.provenance_origin,
+                input_contract_version=descriptor.contract_version,
+                source_session_ref=descriptor.session_dir.name,
+            )
+
+            pkg = publish_analysis_package(
+                sci_res,
+                root,
+                cancellation_token=token,
+                tracker=tracker,
+                run_token=tracker.run_token,
+                acquire_lock=False,  # lock já detido por este contexto
+            )
+
+            # Reconciliação pós-publicação: se sinal chegou após rename, preserva pacote!
+            final_state = (
+                LifecycleState.COMPLETED_AFTER_CANCEL_SIGNAL
+                if token.is_cancelled
+                else LifecycleState.COMPLETED
+            )
+            tracker.transition(
+                final_state,
+                reason=token.reason if token.is_cancelled else None,
+                scientific_outcome=sci_res.detection.scientific_outcome.value,
+                published_package_dir=pkg.package_dir.name,
+            )
+            return sci_res, pkg, tracker
+
+        except AnalysisCancelledError as exc:
+            # Se o pacote já foi publicado antes da exceção, reconcilia preservando-o
+            if (final_dir / "analysis-manifest.json").is_file():
+                tracker.transition(
+                    LifecycleState.COMPLETED_AFTER_CANCEL_SIGNAL,
+                    reason=str(exc),
+                    published_package_dir=final_dir.name,
+                )
+            else:
+                tracker.transition(LifecycleState.CANCELLED, reason=str(exc))
+            raise
+        except Exception as exc:
+            if (final_dir / "analysis-manifest.json").is_file():
+                tracker.transition(
+                    LifecycleState.COMPLETED,
+                    reason=f"post_publish_error: {exc}",
+                    published_package_dir=final_dir.name,
+                )
+            else:
+                tracker.transition(LifecycleState.FAILED, reason=str(exc))
+            raise
 

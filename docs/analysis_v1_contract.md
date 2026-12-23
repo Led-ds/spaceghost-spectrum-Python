@@ -29,7 +29,8 @@
 - `artifacts` contendo `path = "../escape.csv"` ou `path = "analysis-manifest.json"` (rejeitado por `validate_analysis_manifest_v1`).
 - `parameters.units = "dBm"` ou presença de `NaN`/`Infinity` (rejeitado por validação e `allow_nan=False`).
 
-## Política de Versionamento
+## Política de Versionamento e Separação Operacional
 
 - Mudanças aditivas retrocompatíveis preservam `analysis/1`.
 - Mudanças incompatíveis (remoção/renomeação de campos, alteração de unidades ou normalização) exigem nova versão major (`analysis/2`) precedida de ADR.
+- Informações exclusivamente operacionais (progresso, `run_token`, estado de cancelamento/falha, `parent_analysis_id` de reprocessamento e locks) residem fora do pacote `analysis/1`, em `<output_root>/.ops/{status,locks}/`, preservando o schema canônico limpo.

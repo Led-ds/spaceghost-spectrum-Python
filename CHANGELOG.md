@@ -2,6 +2,18 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.4.2] — 2026-12-23 (SG-004.2)
+
+### Adicionado
+- Módulo `src/spaceghost_spectrum/lifecycle.py`: máquina de estados operacional (`LifecycleTracker` em `.ops/status/`), cancelamento cooperativo `SIGINT`/`SIGTERM` (`CancellationToken`), exclusão mútua entre processos via `fcntl.flock` (`AnalysisLock`), `fsync` de diretórios e recuperação conservadora de staging abandonado (`recover_abandoned_staging`).
+- Fluxo gerenciado `execute_managed_scientific_analysis` com suporte a reprocessamento rastreável (`--reprocess-of`), progresso incremental e reconciliação pós-publicação.
+- Subcomando CLI `recover-staging`, opção `--reprocess-of` e códigos de saída padronizados (`0/2/3/4/5`) em `analyze-scientific`.
+- Preservação completa dos 6 artefatos originais do `SG-003.2.B` em `docs/reports/sg003_2b_validation/` com hashes SHA-256 verificados.
+- Suíte `tests/test_lifecycle_resilience.py` (subprocessos reais com `SIGTERM`/`SIGKILL` e `flock`) e ADR 0009.
+
+### Preservado
+- Todos os 79 testes anteriores, núcleo científico validado (`robust_baseline_cluster/v1`, `psd_bilateral_exp/v1`, `QualityEvaluator`), `spectrum/v1` e schema `analysis/1`.
+
 ## [0.4.1] — 2026-12-23 (SG-004.1)
 
 ### Adicionado
