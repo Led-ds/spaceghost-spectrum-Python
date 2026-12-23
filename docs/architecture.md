@@ -34,8 +34,9 @@ Adaptadores de Saída (export.py)
 - `experimental_detection.py`: detector experimental versionado (`robust_baseline_cluster/v1`) com máscara de faixa/DC, baseline linear robusto iterativo (MAD), agrupamento de bins adjacentes para candidatos estreitos e largos, estimativa de centro/largura e integração obrigatória com `QualityEvaluator`.
 - `evaluation.py`: avaliador estatístico separado do detector (guarda de sementes `DEV`/`VAL`, associação candidato↔verdade, métricas por espectro completo, Clopper–Pearson 95% e curva ROC).
 - `orchestration.py`: composição explícita do experimento `SG-001` (3 casos) preservando todas as entradas e derivados.
-- `export.py`: validação estrita e serialização JSON sem `NaN`/`Infinity` (`allow_nan=False`), preservação de amostras brutas em `.npz` e geração de gráfico comparativo PNG sem exigir servidor gráfico.
-- `cli.py`: adaptador de linha de comando (`spaceghost-spectrum sg001`).
+- `export.py`: validação estrita e serialização JSON `spectrum/v1` sem `NaN`/`Infinity` (`allow_nan=False`), preservação de amostras brutas em `.npz` e geração de gráfico comparativo PNG sem exigir servidor gráfico.
+- `analysis_package.py`: geração, validação de schemas e publicação atômica (staging no mesmo filesystem + `fsync` + `rename`) do pacote científico `analysis/1` (`analysis-manifest.json`, `spectrum.csv`, `quality.json`, `candidates.json`), com proteção contra sobrescrita e sem auto-hash do manifesto.
+- `cli.py`: adaptador de linha de comando (`sg001`, `analyze-iq` para `spectrum/v1` e `analyze-scientific` para `analysis/1`).
 
 ## Integrações Futuras (Fora do Escopo SG-001)
 

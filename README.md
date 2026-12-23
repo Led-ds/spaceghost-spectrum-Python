@@ -9,7 +9,7 @@ Motor de análise espectral do ecossistema **Hydra21**.
 - **Diretório exclusivo:** `~/Documentos/workspace/Hydra21/spaceGhost-spectrum`
 - **Caderno Técnico (`RA21-CT-002`, v0.1.0):** incorporado em [docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md](docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md).
 - **Documento Mestre (`RA21-DM-001`, v0.1.0):** consultado em modo somente leitura a partir do projeto irmão `herculoids-capture/docs/Radioastronomia_21cm_Documento_Mestre_v0.1.0.md`.
-- **Incrementos concluídos:** `SG-001` (baseline sintético), `SG-002` (adaptador SigMF `cu8` `0.1.0-provisional`), `SG-002.2` (`capture/1` single/multissegmento, coleções SigMF `1.2.0` e streaming), `SG-003.1` (PSD bilateral experimental, `QualityEvaluator`, simulador avançado), `SG-003.2.A` (detector experimental `robust_baseline_cluster/v1` em `DEV`) e `SG-003.2.B` (validação estatística independente congelada sobre 850 realizações `VAL` — parecer **APROVADO** para o detector experimental).
+- **Incrementos concluídos:** `SG-001`, `SG-002`, `SG-002.2`, `SG-003.1`, `SG-003.2.A`, `SG-003.2.B` (validação independente de 850 realizações `VAL` — parecer **APROVADO**; evidências preservadas em [docs/reports/sg003_2b_validation/](docs/reports/sg003_2b_validation/)) e `SG-004.1` (pacote científico `analysis/1` com publicação atômica e CLI `analyze-scientific`).
 - **Python e dependências fixadas:** Python `3.10.12`, `numpy==2.2.6`, `scipy==1.15.3`, `matplotlib==3.10.9`, `pytest==9.2.0`, `ruff==0.17.8`.
 
 ## Escopo do Incremento SG-001
@@ -46,6 +46,11 @@ python3 -m venv .venv
   --output-dir outputs/sg002_2_demo \
   --fft-size 256 \
   --chunk-bytes 65536
+# 6. Gerar pacote científico analysis/1 com publicação atômica (SG-004.1)
+.venv/bin/spaceghost-spectrum analyze-scientific \
+  --session-dir <caminho_da_sessao_sigmf_cu8> \
+  --output-dir outputs/sg004_1_demo \
+  --fft-size 256
 ```
 
 ## Documentação e Governança
@@ -53,6 +58,8 @@ python3 -m venv .venv
 - Caderno Técnico (`RA21-CT-002` v0.1.0): [docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md](docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md)
 - Arquitetura resumida: [docs/architecture.md](docs/architecture.md)
 - Contrato provisório `spectrum/v1`: [docs/spectrum_v1_contract.md](docs/spectrum_v1_contract.md) e [schemas/spectrum.v1.schema.json](schemas/spectrum.v1.schema.json)
+- Contrato científico `analysis/1` (proposto): [docs/analysis_v1_contract.md](docs/analysis_v1_contract.md), [schemas/analysis.v1.schema.json](schemas/analysis.v1.schema.json), [schemas/quality.v1.schema.json](schemas/quality.v1.schema.json), [schemas/candidates.v1.schema.json](schemas/candidates.v1.schema.json)
+- Evidências preservadas da validação `SG-003.2.B`: [docs/reports/sg003_2b_validation/validation_report.md](docs/reports/sg003_2b_validation/validation_report.md)
 - ADRs:
   - [ADR 0001 — Arquitetura Hexagonal Simplificada](docs/adr/0001-simplified-hexagonal-architecture.md)
   - [ADR 0002 — Contrato Provisório spectrum/v1](docs/adr/0002-provisional-spectrum-v1-contract.md)
@@ -61,6 +68,7 @@ python3 -m venv .venv
   - [ADR 0005 — Suporte capture/1, Multissegmento e Streaming (SG-002.2)](docs/adr/0005-capture-v1-multi-segment-and-streaming-dsp.md)
   - [ADR 0006 — Estimador PSD Bilateral Experimental e QualityEvaluator (SG-003.1)](docs/adr/0006-experimental-bilateral-psd-and-quality-evaluator.md)
   - [ADR 0007 — Detector Experimental robust_baseline_cluster/v1 e Proteção DEV/VAL (SG-003.2.A)](docs/adr/0007-experimental-robust-baseline-detector.md)
+  - [ADR 0008 — Contrato Científico analysis/1 e Publicação Atômica (SG-004.1)](docs/adr/0008-analysis-v1-scientific-package-and-atomic-publication.md)
 - Protocolo estatístico congelado candidato (SG-003.2): [docs/protocols/SG-003.2_statistical_protocol.md](docs/protocols/SG-003.2_statistical_protocol.md)
 - Histórico de mudanças: [CHANGELOG.md](CHANGELOG.md)
 - Backlog e decisões científicas pendentes: [docs/backlog.md](docs/backlog.md)

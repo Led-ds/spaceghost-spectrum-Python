@@ -1,0 +1,90 @@
+{
+  "schema_note": "Manifesto experimental SG-003.2.B (N\u00c3O substitui Analysis/1).",
+  "executed_utc": "2026-12-23T12:02:17.759497+00:00",
+  "package_version": "0.1.0",
+  "detector_version": "robust_baseline_cluster/v1",
+  "psd_estimator_version": "psd_bilateral_exp/v1",
+  "git_commit_frozen": "64fe64b58d94bff421d3c6c4fec8adb6054f4f8a",
+  "protocol_file": "docs/protocols/SG-003.2_statistical_protocol.md",
+  "protocol_sha256": "43637c0ebc64ebf89a09e7bd5eb2f774e1646b4d9d05d63c4eff44b7d9f1aa02",
+  "environment": {
+    "python": "3.10.12",
+    "platform": "Linux-5.15.0-208-generic-x86_64-with-glibc2.35",
+    "numpy": "2.2.6",
+    "scipy": "1.15.3",
+    "matplotlib": "3.10.9"
+  },
+  "detector_config": {
+    "search_min_hz": -6000.0,
+    "search_max_hz": 6000.0,
+    "mask_dc": true,
+    "dc_mask_half_width_hz": 62.5,
+    "masked_intervals_hz": [],
+    "baseline_clip_sigma": 2.5,
+    "baseline_iterations": 3,
+    "cluster_join_z": 2.0,
+    "narrow_peak_z_threshold": 5.5,
+    "broad_min_bins": 3,
+    "broad_integrated_z_threshold": 7.0,
+    "min_unmasked_bins": 32
+  },
+  "seed_ranges": {
+    "VAL-G1": [
+      40000000,
+      40000299
+    ],
+    "VAL-G2": [
+      40010000,
+      40010099
+    ],
+    "VAL-G3": [
+      40020000,
+      40020179
+    ],
+    "VAL-G4": [
+      40030000,
+      40030179
+    ],
+    "VAL-G5": [
+      40040000,
+      40040049
+    ],
+    "VAL-G6": [
+      40050000,
+      40050039
+    ]
+  },
+  "verdict_experimental": "APROVADO",
+  "artifacts": {
+    "validation_report.md": {
+      "path": "outputs/sg003_2b_validation/validation_report.md",
+      "bytes": 2176,
+      "sha256": "8b50217636c2130b7ab84743d19faa3bffaa3c065d11a07e67a33c41feae706f"
+    },
+    "statistical_summary.json": {
+      "path": "outputs/sg003_2b_validation/statistical_summary.json",
+      "bytes": 136752,
+      "sha256": "957a7fb289c7e4660cf14d6c35c7a74edb29a711b45b2bec9e20799913e3d957"
+    },
+    "trials_legacy_10db.csv": {
+      "path": "outputs/sg003_2b_validation/trials_legacy_10db.csv",
+      "bytes": 85636,
+      "sha256": "9849e50b0939287aad6900832319769dac7e3f647cf6e7cb2ac2668bb40ec93c"
+    },
+    "trials_experimental_v1.csv": {
+      "path": "outputs/sg003_2b_validation/trials_experimental_v1.csv",
+      "bytes": 105598,
+      "sha256": "539bf78bc146fdd11d531153cad6105680732b651327af6d766c4dcb46926768"
+    },
+    "scenario_comparison.png": {
+      "path": "outputs/sg003_2b_validation/scenario_comparison.png",
+      "bytes": 60632,
+      "sha256": "dfbd85b9b8bcb19f33b31485c967e3d63fd9881cbfce458356525182ecfb144a"
+    },
+    "roc_curve.png": {
+      "path": "outputs/sg003_2b_validation/roc_curve.png",
+      "bytes": 82377,
+      "sha256": "8b7e37c0fabd23684627a2cdeb6c53f570165926d66f0f13b0fab98344b55148"
+    }
+  }
+}

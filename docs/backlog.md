@@ -24,10 +24,13 @@
    - Executada rodada única congelada no commit `64fe64b` (protocolo `SG-PROTO-003.2` `1.0.0-ratified-frozen`, SHA-256 `43637c0e...d9f1aa02`) sobre 850 realizações independentes `VAL` (`40_000_000..40_050_039`) sem recalibração.
    - `robust_baseline_cluster/v1` aprovou 6/6 critérios obrigatórios (`VAL-G1: 0/300`, `U95=0,9936%`; `VAL-G2: 0/100`; `VAL-G3>=−9dB: 120/120`; `VAL-G4>=2.5: 120/120`; `VAL-G5: 0/50`; `VAL-G6: 40/40 INCONCLUSIVE`; ROC AUC `0,9997`).
    - Artefatos gerados em `outputs/sg003_2b_validation/` (experimentais; não substituem `Analysis/1`).
-6. **SG-004 — Alinhamento ao Contrato Científico `Analysis/1`** *(Pendente)*
-   - Evoluir do contrato provisório `spectrum/v1` para `Analysis/1` com `spectrum.csv`, `quality.json`, `candidates.json`, hashes dos produtos gerados e cancelamento limpo (`SG-RF-06`, `SG-RF-08`).
-7. **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Pendente)*
-   - Integração contínua com `herculoids-capture` e `impossibles-observatory`, mitigação de RFI e calibração radiométrica (fora do escopo sintético).
+7. **SG-004.1 — Contrato Científico `analysis/1`, Produtos Versionados e Publicação Atômica** *(Concluído)*
+   - Schemas JSON (`analysis.v1`, `quality.v1`, `candidates.v1`), módulo `analysis_package.py`, subcomando CLI `analyze-scientific`, publicação atômica com staging e preservação durável das evidências `SG-003.2.B` em `docs/reports/sg003_2b_validation/`.
+   - Preservação integral de `spectrum/v1`, `sg001` e `analyze-iq`.
+8. **SG-004.2 — Cancelamento Controlado, Logs Estruturados e Reprocessamento** *(Pendente)*
+   - Códigos de retorno padronizados (`RA21-DM-001` §7.4), cancelamento cooperativo sem publicação parcial e reprocessamento auditável.
+9. **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Pendente)*
+   - Ratificação conjunta de `analysis/1` com o consumidor Java (`impossibles-observatory`), mitigação de RFI e calibração radiométrica (fora do escopo sintético).
 
 ## Decisões Científicas Pendentes (Sem Aprovação Assumida)
 

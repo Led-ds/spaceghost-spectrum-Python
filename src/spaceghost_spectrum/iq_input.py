@@ -23,6 +23,7 @@ from spaceghost_spectrum.models import (
     IqSessionDescriptor,
     LoadedIqSession,
 )
+from spaceghost_spectrum.psd import BilateralPsdAccumulator
 
 HERCULOIDS_CONTRACT_VERSION = "0.1.0-provisional"
 HERCULOIDS_CAPTURE_V1_CONTRACT = "capture/1"
@@ -835,6 +836,113 @@ def stream_verified_iq_to_accumulator(
     samples_used = blocks_fed * fft_size
     samples_discarded_tail = descriptor.total_samples - samples_used
     return samples_used, samples_discarded_tail
+
+
+def stream_verified_iq_to_psd_accumulator(
+    descriptor: IqSessionDescriptor,
+    accumulator: BilateralPsdAccumulator,
+    *,
+    chunk_bytes: int = DEFAULT_STREAM_CHUNK_BYTES,
+    clipping_limit: float = 0.999,
+) -> dict[str, Any]:
+    """Lê segmentos CU8 em streaming, valida SHA-256/SHA-512 e alimenta `BilateralPsdAccumulator`.
+
+    Retorna métricas no domínio do tempo computadas em passada única (sem carregar o arquivo
+    inteiro em RAM): contagem de amostras, fração de clipping digital, max_abs, média e variância.
+    """
+    if not _is_positive_int(chunk_bytes) or chunk_bytes < CU8_BYTES_PER_SAMPLE:
+        raise ValueError("chunk_bytes deve ser um inteiro >= 2.")
+    aligned_chunk_bytes = chunk_bytes - (chunk_bytes % CU8_BYTES_PER_SAMPLE)
+
+    global_sha256 = hashlib.sha256()
+    global_sha512 = hashlib.sha512()
+    global_bytes_read = 0
+
+    total_samples = 0
+    clipped_count = 0
+    max_abs = 0.0
+    sum_real = 0.0
+    sum_imag = 0.0
+    sum_abs2 = 0.0
+
+    for seg in descriptor.segments:
+        seg_sha256 = hashlib.sha256()
+        seg_sha512 = hashlib.sha512()
+        seg_bytes_read = 0
+        pending_odd_byte = b""
+
+        with seg.data_path.open("rb") as fh:
+            while True:
+                chunk = fh.read(aligned_chunk_bytes)
+                if not chunk:
+                    break
+
+                seg_sha256.update(chunk)
+                seg_sha512.update(chunk)
+                global_sha256.update(chunk)
+                global_sha512.update(chunk)
+                seg_bytes_read += len(chunk)
+                global_bytes_read += len(chunk)
+
+                data_for_decode = pending_odd_byte + chunk
+                if len(data_for_decode) % CU8_BYTES_PER_SAMPLE != 0:
+                    pending_odd_byte = data_for_decode[-1:]
+                    data_for_decode = data_for_decode[:-1]
+                else:
+                    pending_odd_byte = b""
+
+                if not data_for_decode:
+                    continue
+
+                iq_chunk = decode_cu8_bytes(
+                    data_for_decode,
+                    offset=descriptor.iq_offset,
+                    scale=descriptor.iq_scale,
+                )
+                accumulator.add_samples(iq_chunk)
+
+                total_samples += int(iq_chunk.size)
+                clipped = (np.abs(iq_chunk.real) >= clipping_limit) | (
+                    np.abs(iq_chunk.imag) >= clipping_limit
+                )
+                clipped_count += int(np.sum(clipped))
+                chunk_max = float(np.max(np.abs(iq_chunk)))
+                if chunk_max > max_abs:
+                    max_abs = chunk_max
+                sum_real += float(np.sum(iq_chunk.real))
+                sum_imag += float(np.sum(iq_chunk.imag))
+                sum_abs2 += float(np.sum(iq_chunk.real**2 + iq_chunk.imag**2))
+
+        if seg_bytes_read != seg.byte_count:
+            raise ValueError(
+                f"Tamanho de {seg.data_path.name} incompatível com o manifesto: "
+                f"lidos {seg_bytes_read} bytes, esperados {seg.byte_count} bytes."
+            )
+        if seg_sha256.hexdigest() != seg.expected_sha256:
+            raise ValueError(f"Falha de integridade SHA-256 em {seg.data_path.name}.")
+        if seg_sha512.hexdigest() != seg.expected_sha512:
+            raise ValueError(f"Falha de integridade SHA-512 em {seg.data_path.name}.")
+
+    if global_bytes_read != descriptor.total_bytes:
+        raise ValueError("Total global de bytes lidos diverge de manifest.total_bytes.")
+    if global_sha256.hexdigest() != descriptor.sha256:
+        raise ValueError("Falha de integridade SHA-256 global da sessão.")
+    if global_sha512.hexdigest() != descriptor.sha512:
+        raise ValueError("Falha de integridade SHA-512 global da sessão.")
+
+    mean_real = sum_real / total_samples if total_samples > 0 else 0.0
+    mean_imag = sum_imag / total_samples if total_samples > 0 else 0.0
+    mean_abs2 = sum_abs2 / total_samples if total_samples > 0 else 0.0
+    dc_mag = math.hypot(mean_real, mean_imag)
+    variance = max(0.0, mean_abs2 - (mean_real**2 + mean_imag**2))
+    return {
+        "num_samples": total_samples,
+        "digital_clipping_fraction": (clipped_count / total_samples) if total_samples > 0 else 0.0,
+        "max_abs_iq": max_abs,
+        "variance_iq": variance,
+        "time_domain_dc_magnitude": dc_mag,
+        "rms_iq": math.sqrt(mean_abs2),
+    }
 
 
 def load_herculoids_session(session_dir: Path) -> LoadedIqSession:

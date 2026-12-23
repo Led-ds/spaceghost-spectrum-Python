@@ -2,6 +2,18 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.4.1] — 2026-12-23 (SG-004.1)
+
+### Adicionado
+- Contrato científico proposto `analysis/1` (`schemas/analysis.v1.schema.json`, `schemas/quality.v1.schema.json`, `schemas/candidates.v1.schema.json`, `docs/analysis_v1_contract.md`, ADR 0008).
+- Módulo `src/spaceghost_spectrum/analysis_package.py` para geração de `analysis-manifest.json`, `spectrum.csv`, `quality.json` e `candidates.json`, com verificação SHA-256, staging no mesmo filesystem, publicação atômica e proteção contra colisão/sobrescrita.
+- Fluxo `run_scientific_analysis_on_iq_session` (streaming com verificação de integridade em passada única para `psd_bilateral_exp/v1` + `robust_baseline_cluster/v1` + `QualityEvaluator`) e subcomando CLI `spaceghost-spectrum analyze-scientific`.
+- Preservação durável das evidências da validação independente `SG-003.2.B` em `docs/reports/sg003_2b_validation/`.
+- Suíte de testes `tests/test_analysis_v1_package.py` (usando exclusivamente sementes `DEV`).
+
+### Preservado
+- Todos os 75 testes anteriores, detector validado `robust_baseline_cluster/v1` intacto (sem recalibração), contrato `spectrum/v1`, subcomandos `sg001` e `analyze-iq`.
+
 ## [0.3.2] — 2026-12-23 (SG-003.2.B)
 
 ### Validado

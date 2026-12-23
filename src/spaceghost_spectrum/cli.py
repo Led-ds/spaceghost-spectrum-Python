@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from spaceghost_spectrum.analysis_package import publish_analysis_package
 from spaceghost_spectrum.export import (
     export_iq_analysis_metadata,
     export_preserved_inputs,
@@ -20,6 +21,7 @@ from spaceghost_spectrum.orchestration import (
     SG001_NOISE_POWER,
     SG001_TONE_AMPLITUDE,
     analyze_iq_session,
+    run_scientific_analysis_on_iq_session,
     run_sg001_suite,
 )
 
@@ -121,6 +123,50 @@ def build_parser() -> argparse.ArgumentParser:
             f"(padrão: {DEFAULT_STREAM_CHUNK_BYTES})."
         ),
     )
+
+    sci_parser = subparsers.add_parser(
+        "analyze-scientific",
+        help=(
+            "Executa análise científica (psd_bilateral_exp/v1 + robust_baseline_cluster/v1) "
+            "e publica pacote atômico analysis/1."
+        ),
+    )
+    sci_parser.add_argument(
+        "--session-dir",
+        type=Path,
+        required=True,
+        help="Diretório da sessão SigMF CU8 (0.1.0-provisional ou capture/1).",
+    )
+    sci_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="Diretório raiz onde o subdiretório <analysis_id> será publicado atomicamente.",
+    )
+    sci_parser.add_argument(
+        "--analysis-id",
+        type=str,
+        default=None,
+        help="Identificador único da análise (gerado automaticamente se omitido).",
+    )
+    sci_parser.add_argument(
+        "--fft-size",
+        type=int,
+        default=SG001_FFT_SIZE,
+        help=f"Tamanho da FFT (padrão: {SG001_FFT_SIZE}).",
+    )
+    sci_parser.add_argument(
+        "--overlap-samples",
+        type=int,
+        default=0,
+        help="Sobreposição entre janelas FFT em amostras (padrão: 0).",
+    )
+    sci_parser.add_argument(
+        "--chunk-bytes",
+        type=int,
+        default=DEFAULT_STREAM_CHUNK_BYTES,
+        help=f"Buffer de leitura incremental em bytes (padrão: {DEFAULT_STREAM_CHUNK_BYTES}).",
+    )
     return parser
 
 
@@ -220,6 +266,29 @@ def main(argv: list[str] | None = None) -> int:
             f"({result.detection.peak_power_db_relative:+.2f} dB) | Candidato: {cand_txt}"
         )
         print(f"Saídas: json={json_path} | metadata={meta_path} | png={png_path}")
+        return 0
+
+    if args.command == "analyze-scientific":
+        sci_res = run_scientific_analysis_on_iq_session(
+            args.session_dir,
+            analysis_id=args.analysis_id,
+            fft_size=args.fft_size,
+            overlap_samples=args.overlap_samples,
+            chunk_bytes=args.chunk_bytes,
+        )
+        pkg = publish_analysis_package(sci_res, args.output_dir)
+        print("SpaceGhost-Spectrum — Pacote Científico analysis/1 (SG-004.1)")
+        print(
+            f"Análise: {pkg.analysis_id} | sessão={sci_res.session_id} | "
+            f"operacional={sci_res.detection.operational_status.value} | "
+            f"científico={sci_res.detection.scientific_outcome.value} | "
+            f"candidatos={len(sci_res.detection.candidates)}"
+        )
+        print(
+            f"Pacote publicado atomicamente em: {pkg.package_dir}\n"
+            f"  manifest={pkg.manifest_path.name} | spectrum={pkg.spectrum_csv_path.name} | "
+            f"quality={pkg.quality_json_path.name} | candidates={pkg.candidates_json_path.name}"
+        )
         return 0
 
     parser.error(f"Comando desconhecido: {args.command}")

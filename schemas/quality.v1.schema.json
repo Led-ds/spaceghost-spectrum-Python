@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hydra21.local/schemas/quality.v1.schema.json",
+  "title": "SpaceGhost-Spectrum Scientific Quality Report (quality/1 — proposto)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "analysis_id",
+    "operational_status",
+    "scientific_outcome",
+    "is_scientifically_valid",
+    "mask_summary",
+    "metrics",
+    "issues",
+    "metadata_limitations",
+    "inconclusive_reasons"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "quality/1" },
+    "analysis_id": { "type": "string", "minLength": 1 },
+    "operational_status": { "type": "string", "enum": ["OK", "DEGRADED", "FAILED"] },
+    "scientific_outcome": {
+      "type": "string",
+      "enum": ["CANDIDATE", "NO_CANDIDATE", "INCONCLUSIVE"]
+    },
+    "is_scientifically_valid": { "type": "boolean" },
+    "mask_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total_bins", "unmasked_bins", "masked_bins", "mask_dc", "dc_mask_half_width_hz"],
+      "properties": {
+        "total_bins": { "type": "integer", "minimum": 0 },
+        "unmasked_bins": { "type": "integer", "minimum": 0 },
+        "masked_bins": { "type": "integer", "minimum": 0 },
+        "mask_dc": { "type": "boolean" },
+        "dc_mask_half_width_hz": { "type": "number", "minimum": 0 }
+      }
+    },
+    "metrics": { "type": "object" },
+    "issues": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "severity", "message"],
+        "properties": {
+          "code": { "type": "string", "minLength": 1 },
+          "severity": { "type": "string", "enum": ["warning", "error"] },
+          "message": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "metadata_limitations": { "type": "array", "items": { "type": "string" } },
+    "inconclusive_reasons": { "type": "array", "items": { "type": "string" } }
+  }
+}

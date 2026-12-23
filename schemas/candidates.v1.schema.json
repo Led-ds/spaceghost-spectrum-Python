@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hydra21.local/schemas/candidates.v1.schema.json",
+  "title": "SpaceGhost-Spectrum Scientific Candidates (candidates/1 — proposto)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "analysis_id",
+    "detector_version",
+    "scientific_outcome",
+    "candidate_count",
+    "search_region_hz",
+    "baseline_method",
+    "detector_config",
+    "candidates",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "candidates/1" },
+    "analysis_id": { "type": "string", "minLength": 1 },
+    "detector_version": { "type": "string", "const": "robust_baseline_cluster/v1" },
+    "scientific_outcome": {
+      "type": "string",
+      "enum": ["CANDIDATE", "NO_CANDIDATE", "INCONCLUSIVE"]
+    },
+    "candidate_count": { "type": "integer", "minimum": 0 },
+    "search_region_hz": {
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": { "type": "number" }
+    },
+    "baseline_method": { "type": "string", "minLength": 1 },
+    "detector_config": { "type": "object" },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "candidate_id",
+          "feature_class",
+          "center_offset_hz",
+          "center_frequency_hz",
+          "peak_offset_hz",
+          "center_estimator",
+          "width_hz",
+          "width_definition",
+          "num_bins",
+          "detection_metric",
+          "metric_unit",
+          "peak_z_score",
+          "integrated_z_score",
+          "peak_excess_db",
+          "start_offset_hz",
+          "end_offset_hz",
+          "flags"
+        ],
+        "properties": {
+          "candidate_id": { "type": "string", "minLength": 1 },
+          "feature_class": { "type": "string", "enum": ["narrow", "broad"] },
+          "center_offset_hz": { "type": "number" },
+          "center_frequency_hz": { "type": ["number", "null"] },
+          "peak_offset_hz": { "type": "number" },
+          "center_estimator": { "type": "string", "minLength": 1 },
+          "width_hz": { "type": ["number", "null"] },
+          "width_definition": { "type": "string", "minLength": 1 },
+          "num_bins": { "type": "integer", "minimum": 1 },
+          "detection_metric": { "type": "number" },
+          "metric_unit": { "type": "string", "minLength": 1 },
+          "peak_z_score": { "type": "number" },
+          "integrated_z_score": { "type": "number" },
+          "peak_excess_db": { "type": "number" },
+          "start_offset_hz": { "type": "number" },
+          "end_offset_hz": { "type": "number" },
+          "flags": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  }
+}

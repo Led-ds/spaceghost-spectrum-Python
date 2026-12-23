@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hydra21.local/schemas/analysis.v1.schema.json",
+  "title": "SpaceGhost-Spectrum Scientific Analysis Manifest (analysis/1 — proposto)",
+  "description": "Manifesto científico versionado do pacote analysis/1 (alinhado ao Documento Mestre RA21-DM-001 §7.3 e Caderno Técnico RA21-CT-002; pendente de ratificação conjunta com Impossibles-Observatory).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "analysis_id",
+    "session_id",
+    "operational_status",
+    "scientific_outcome",
+    "created_at_utc",
+    "completed_at_utc",
+    "provenance",
+    "parameters",
+    "references",
+    "quality",
+    "result",
+    "artifacts",
+    "limitations"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "analysis/1" },
+    "analysis_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "session_id": { "type": "string", "minLength": 1 },
+    "operational_status": { "type": "string", "enum": ["OK", "DEGRADED", "FAILED"] },
+    "scientific_outcome": {
+      "type": "string",
+      "enum": ["CANDIDATE", "NO_CANDIDATE", "INCONCLUSIVE"]
+    },
+    "created_at_utc": { "type": "string", "minLength": 1 },
+    "completed_at_utc": { "type": "string", "minLength": 1 },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "source_session_ref",
+        "input_contract_version",
+        "ingestion_modality",
+        "scientific_origin",
+        "capture_manifest_sha256",
+        "raw_data_sha256",
+        "raw_data_sha512",
+        "segment_count",
+        "segment_hashes",
+        "software",
+        "dependencies"
+      ],
+      "properties": {
+        "source_session_ref": { "type": "string", "minLength": 1 },
+        "input_contract_version": { "type": "string", "minLength": 1 },
+        "ingestion_modality": { "type": "string", "enum": ["file_iq", "synthetic"] },
+        "scientific_origin": { "type": "string", "enum": ["synthetic", "file_iq"] },
+        "capture_manifest_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "raw_data_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" },
+        "raw_data_sha512": { "type": ["string", "null"], "pattern": "^[0-9a-f]{128}$" },
+        "segment_count": { "type": "integer", "minimum": 0 },
+        "segment_hashes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["index", "name", "sha256", "sha512"],
+            "properties": {
+              "index": { "type": "integer", "minimum": 0 },
+              "name": { "type": "string", "minLength": 1 },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+              "sha512": { "type": "string", "pattern": "^[0-9a-f]{128}$" }
+            }
+          }
+        },
+        "software": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "version", "git_commit"],
+          "properties": {
+            "name": { "type": "string", "const": "spaceghost-spectrum" },
+            "version": { "type": "string", "minLength": 1 },
+            "git_commit": { "type": ["string", "null"] }
+          }
+        },
+        "dependencies": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["python", "numpy", "scipy", "matplotlib"],
+          "properties": {
+            "python": { "type": "string" },
+            "numpy": { "type": "string" },
+            "scipy": { "type": "string" },
+            "matplotlib": { "type": "string" }
+          }
+        }
+      }
+    },
+    "parameters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sample_rate_hz",
+        "fft_size",
+        "overlap_samples",
+        "step_samples",
+        "window_name",
+        "dc_policy",
+        "estimator_version",
+        "normalization",
+        "averaging",
+        "units",
+        "bin_spacing_hz",
+        "enbw_bins",
+        "enbw_hz",
+        "samples_processed",
+        "samples_discarded_tail",
+        "valid_windows",
+        "search_region_hz",
+        "detector_version",
+        "detector_config",
+        "config_sha256"
+      ],
+      "properties": {
+        "sample_rate_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "fft_size": { "type": "integer", "minimum": 2 },
+        "overlap_samples": { "type": "integer", "minimum": 0 },
+        "step_samples": { "type": "integer", "minimum": 1 },
+        "window_name": { "type": "string", "const": "hann_periodic" },
+        "dc_policy": { "type": "string", "minLength": 1 },
+        "estimator_version": { "type": "string", "const": "psd_bilateral_exp/v1" },
+        "normalization": { "type": "string", "minLength": 1 },
+        "averaging": { "type": "string", "const": "linear_power_mean" },
+        "units": { "type": "string", "const": "normalized_iq_power_per_hz" },
+        "bin_spacing_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "enbw_bins": { "type": "number", "exclusiveMinimum": 0 },
+        "enbw_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "samples_processed": { "type": "integer", "minimum": 0 },
+        "samples_discarded_tail": { "type": "integer", "minimum": 0 },
+        "valid_windows": { "type": "integer", "minimum": 0 },
+        "search_region_hz": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "number" }
+        },
+        "detector_version": { "type": "string", "const": "robust_baseline_cluster/v1" },
+        "detector_config": { "type": "object" },
+        "config_sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "references": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "center_frequency_hz",
+        "frequency_axis_kind",
+        "frequency_reference",
+        "rest_frequency_hz",
+        "doppler_correction"
+      ],
+      "properties": {
+        "center_frequency_hz": { "type": ["number", "null"], "minimum": 0 },
+        "frequency_axis_kind": {
+          "type": "string",
+          "enum": ["absolute_observed_hz", "relative_baseband_hz"]
+        },
+        "frequency_reference": { "type": "string", "minLength": 1 },
+        "rest_frequency_hz": { "type": "number", "exclusiveMinimum": 0 },
+        "doppler_correction": { "type": "string", "const": "NONE" }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "is_scientifically_valid",
+        "quality_status",
+        "warnings",
+        "errors",
+        "effective_segments",
+        "excluded_segments",
+        "mask_summary"
+      ],
+      "properties": {
+        "is_scientifically_valid": { "type": "boolean" },
+        "quality_status": { "type": "string", "enum": ["OK", "DEGRADED", "FAILED"] },
+        "warnings": { "type": "array", "items": { "type": "string" } },
+        "errors": { "type": "array", "items": { "type": "string" } },
+        "effective_segments": { "type": "integer", "minimum": 0 },
+        "excluded_segments": { "type": "integer", "minimum": 0 },
+        "mask_summary": { "type": "object" }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scientific_outcome", "candidate_count", "detector_version"],
+      "properties": {
+        "scientific_outcome": {
+          "type": "string",
+          "enum": ["CANDIDATE", "NO_CANDIDATE", "INCONCLUSIVE"]
+        },
+        "candidate_count": { "type": "integer", "minimum": 0 },
+        "detector_version": { "type": "string", "const": "robust_baseline_cluster/v1" }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 3,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "media_type", "sha256", "byte_count", "description", "units"],
+        "properties": {
+          "path": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$" },
+          "media_type": { "type": "string", "minLength": 1 },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "byte_count": { "type": "integer", "minimum": 1 },
+          "description": { "type": "string", "minLength": 1 },
+          "units": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 }
+    }
+  }
+}

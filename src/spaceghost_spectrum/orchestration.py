@@ -2,14 +2,29 @@
 
 from __future__ import annotations
 
+import hashlib
+from datetime import datetime, timezone
 from pathlib import Path
 
+import numpy as np
+from numpy.typing import NDArray
+
+from spaceghost_spectrum.analysis_package import (
+    ScientificAnalysisResult,
+    generate_analysis_id,
+    validate_analysis_id,
+)
 from spaceghost_spectrum.detection import detect_spectral_candidate
 from spaceghost_spectrum.dsp import LinearPowerSpectrumAccumulator, compute_averaged_spectrum
+from spaceghost_spectrum.experimental_detection import (
+    ExperimentalDetectorConfig,
+    detect_experimental_candidates,
+)
 from spaceghost_spectrum.iq_input import (
     DEFAULT_STREAM_CHUNK_BYTES,
     inspect_iq_session,
     stream_verified_iq_to_accumulator,
+    stream_verified_iq_to_psd_accumulator,
 )
 from spaceghost_spectrum.models import (
     DetectionParams,
@@ -18,6 +33,15 @@ from spaceghost_spectrum.models import (
     ExperimentCaseSpec,
     IqAnalysisResult,
     SimulationParams,
+)
+from spaceghost_spectrum.psd import BilateralPsdAccumulator, PsdConfig, compute_bilateral_psd
+from spaceghost_spectrum.quality import (
+    OperationalStatus,
+    QualityEvaluator,
+    QualityIssue,
+    QualityReport,
+    QualityThresholds,
+    ScientificOutcome,
 )
 from spaceghost_spectrum.simulation import generate_iq_samples
 
@@ -210,5 +234,232 @@ def analyze_iq_session(
         detection_params=detection_params,
         detection=detection,
         chunk_bytes=chunk_bytes,
+    )
+
+
+def _evaluate_streaming_time_quality(
+    time_stats: dict[str, float],
+    *,
+    num_valid_blocks: int,
+    center_frequency_hz: float | None,
+    utc_start: str | None,
+    is_synthetic: bool,
+    thresholds: QualityThresholds | None = None,
+) -> QualityReport:
+    """Constrói `QualityReport` a partir das estatísticas coletadas em streaming."""
+    th = thresholds if thresholds is not None else QualityThresholds()
+    issues: list[QualityIssue] = []
+
+    if time_stats["max_abs_iq"] == 0.0:
+        issues.append(QualityIssue("ALL_ZERO_SIGNAL", "error", "Sinal I/Q integralmente nulo."))
+    elif time_stats["variance_iq"] <= th.degenerate_variance_eps:
+        issues.append(
+            QualityIssue(
+                "DEGENERATE_CONSTANT_SIGNAL", "error", "Sinal I/Q degenerado (variância nula)."
+            )
+        )
+
+    clip_frac = float(time_stats["digital_clipping_fraction"])
+    if clip_frac >= th.digital_clipping_fail_fraction:
+        issues.append(
+            QualityIssue(
+                "SEVERE_DIGITAL_CLIPPING",
+                "error",
+                f"Indício severo de clipping digital ({clip_frac:.1%}; "
+                "não comprova saturação analógica).",
+            )
+        )
+    elif clip_frac >= th.digital_clipping_warn_fraction:
+        issues.append(
+            QualityIssue(
+                "DIGITAL_CLIPPING_WARNING",
+                "warning",
+                f"Indício de clipping digital ({clip_frac:.2%}; "
+                "não comprova saturação analógica).",
+            )
+        )
+
+    rms = float(time_stats["rms_iq"])
+    dc_mag = float(time_stats["time_domain_dc_magnitude"])
+    if rms > 0.0 and (dc_mag / rms) >= 0.25:
+        issues.append(
+            QualityIssue(
+                "DC_COMPONENT_WARNING",
+                "warning",
+                f"Componente DC elevada detectada (|mean(IQ)|/RMS={dc_mag / rms:.2f}).",
+            )
+        )
+
+    if num_valid_blocks < th.min_valid_blocks:
+        issues.append(
+            QualityIssue(
+                "INSUFFICIENT_FFT_BLOCKS",
+                "error",
+                f"Janelas FFT válidas insuficientes ({num_valid_blocks} < {th.min_valid_blocks}).",
+            )
+        )
+
+    limitations: list[str] = []
+    if center_frequency_hz is None:
+        limitations.append(
+            "center_frequency_hz desconhecida (null): eixo restrito a Hz relativos em banda base."
+        )
+    if utc_start is None:
+        limitations.append("utc_start desconhecido (null): época da observação não informada.")
+    if is_synthetic:
+        limitations.append(
+            "Dados sintéticos: não representam observação astronômica real de HI 21 cm."
+        )
+    limitations.append(
+        "Potência não calibrada em unidades físicas (sem conversão para dBm, Kelvin ou Jansky)."
+    )
+
+    has_error = any(i.severity == "error" for i in issues)
+    has_warning = any(i.severity == "warning" for i in issues)
+    op_status = (
+        OperationalStatus.FAILED
+        if has_error
+        else (OperationalStatus.DEGRADED if has_warning else OperationalStatus.OK)
+    )
+    metrics = dict(time_stats)
+    metrics["valid_fft_blocks"] = int(num_valid_blocks)
+    return QualityReport(
+        operational_status=op_status,
+        scientific_outcome=ScientificOutcome.INCONCLUSIVE,
+        is_scientifically_valid=not has_error,
+        issues=tuple(issues),
+        metrics=metrics,
+        metadata_limitations=tuple(limitations),
+    )
+
+
+def run_scientific_analysis_on_iq_session(
+    session_dir: Path,
+    *,
+    analysis_id: str | None = None,
+    fft_size: int = SG001_FFT_SIZE,
+    overlap_samples: int = 0,
+    detector_config: ExperimentalDetectorConfig | None = None,
+    chunk_bytes: int = DEFAULT_STREAM_CHUNK_BYTES,
+) -> ScientificAnalysisResult:
+    """Executa análise científica completa (`psd_bilateral_exp/v1` + `robust_baseline_cluster/v1`).
+
+    Lê sessões `0.1.0-provisional` ou `capture/1` (single/multissegmento) em streaming com
+    verificação de integridade `SHA-256`/`SHA-512` em passada única e retorna o resultado
+    pronto para publicação atômica em `analysis/1`.
+    """
+    created_utc = datetime.now(timezone.utc).isoformat()
+    resolved_id = analysis_id if analysis_id is not None else generate_analysis_id("analysis")
+    validate_analysis_id(resolved_id)
+
+    descriptor = inspect_iq_session(session_dir)
+    manifest_sha256 = hashlib.sha256(descriptor.manifest_path.read_bytes()).hexdigest()
+
+    psd_cfg = PsdConfig(
+        sample_rate_hz=descriptor.sample_rate_hz,
+        fft_size=fft_size,
+        overlap_samples=overlap_samples,
+        window_name="hann_periodic",
+    )
+    accumulator = BilateralPsdAccumulator(psd_cfg)
+    time_stats = stream_verified_iq_to_psd_accumulator(
+        descriptor, accumulator, chunk_bytes=chunk_bytes
+    )
+    psd_result = accumulator.finalize()
+
+    is_synth = descriptor.provenance_origin == "synthetic"
+    q_report = _evaluate_streaming_time_quality(
+        time_stats,
+        num_valid_blocks=psd_result.num_segments,
+        center_frequency_hz=descriptor.center_frequency_hz,
+        utc_start=descriptor.utc_start,
+        is_synthetic=is_synth,
+    )
+    det_res = detect_experimental_candidates(
+        psd_result,
+        config=detector_config,
+        quality_report=q_report,
+        center_frequency_hz=descriptor.center_frequency_hz,
+        utc_start=descriptor.utc_start,
+        is_synthetic=is_synth,
+    )
+    completed_utc = datetime.now(timezone.utc).isoformat()
+
+    return ScientificAnalysisResult(
+        analysis_id=resolved_id,
+        session_id=descriptor.session_id,
+        created_at_utc=created_utc,
+        completed_at_utc=completed_utc,
+        psd=psd_result,
+        detection=det_res,
+        session=descriptor,
+        capture_manifest_sha256=manifest_sha256,
+        center_frequency_hz=descriptor.center_frequency_hz,
+        ingestion_modality=descriptor.source_kind,
+        scientific_origin=descriptor.provenance_origin,
+        input_contract_version=descriptor.contract_version,
+        source_session_ref=descriptor.session_dir.name,
+    )
+
+
+def run_scientific_analysis_on_samples(
+    iq_samples: NDArray[np.complex128],
+    *,
+    sample_rate_hz: float,
+    session_id: str,
+    analysis_id: str | None = None,
+    fft_size: int = SG001_FFT_SIZE,
+    overlap_samples: int = 0,
+    center_frequency_hz: float | None = None,
+    utc_start: str | None = None,
+    detector_config: ExperimentalDetectorConfig | None = None,
+    has_discontinuity: bool = False,
+    is_synthetic: bool = True,
+) -> ScientificAnalysisResult:
+    """Executa análise científica direta sobre amostras em memória para `analysis/1`."""
+    created_utc = datetime.now(timezone.utc).isoformat()
+    resolved_id = analysis_id if analysis_id is not None else generate_analysis_id("analysis")
+    validate_analysis_id(resolved_id)
+
+    psd_cfg = PsdConfig(
+        sample_rate_hz=sample_rate_hz,
+        fft_size=fft_size,
+        overlap_samples=overlap_samples,
+        window_name="hann_periodic",
+    )
+    psd_result = compute_bilateral_psd(iq_samples, psd_cfg)
+    q_report = QualityEvaluator().evaluate(
+        iq_samples=iq_samples,
+        fft_size=fft_size,
+        num_valid_blocks=psd_result.num_segments,
+        has_discontinuity=has_discontinuity,
+        center_frequency_hz=center_frequency_hz,
+        utc_start=utc_start,
+        is_synthetic=is_synthetic,
+    )
+    det_res = detect_experimental_candidates(
+        psd_result,
+        config=detector_config,
+        quality_report=q_report,
+        center_frequency_hz=center_frequency_hz,
+        utc_start=utc_start,
+        is_synthetic=is_synthetic,
+    )
+    completed_utc = datetime.now(timezone.utc).isoformat()
+
+    return ScientificAnalysisResult(
+        analysis_id=resolved_id,
+        session_id=session_id,
+        created_at_utc=created_utc,
+        completed_at_utc=completed_utc,
+        psd=psd_result,
+        detection=det_res,
+        session=None,
+        capture_manifest_sha256=None,
+        center_frequency_hz=center_frequency_hz,
+        ingestion_modality="synthetic" if is_synthetic else "file_iq",
+        scientific_origin="synthetic" if is_synthetic else "file_iq",
+        input_contract_version="synthetic_direct",
+        source_session_ref=session_id,
     )
 
