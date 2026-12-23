@@ -104,14 +104,19 @@ class StatisticalSummary:
     tn: int
     fp_negative_spectra: int
     mislocalized_positives: int
+    extra_spurious_candidates: int
     fpr_per_spectrum: ConfidenceInterval
     tpr_recovery: ConfidenceInterval
     specificity: ConfidenceInterval
     precision: ConfidenceInterval
     median_center_error_hz: float | None
     p95_center_error_hz: float | None
+    iqr_center_error_hz: float | None
+    std_center_error_hz: float | None
     median_width_error_hz: float | None
     p95_width_error_hz: float | None
+    iqr_width_error_hz: float | None
+    std_width_error_hz: float | None
 
 
 def summarize_evaluations(trials: list[TrialEvaluation]) -> StatisticalSummary:
@@ -119,8 +124,8 @@ def summarize_evaluations(trials: list[TrialEvaluation]) -> StatisticalSummary:
 
     Regras científicas:
     - Realizações `INCONCLUSIVE` são contabilizadas separadamente (nunca como `TN` aprovado).
-    - Em uma realização positiva, só há `TP` se algum candidato estiver dentro de
-      `center_tolerance_hz` de `expected_center_hz`.
+    - Em uma realização positiva, associa-se no máximo 1 candidato (menor erro dentro de
+      `center_tolerance_hz`); candidatos excedentes contam em `extra_spurious_candidates`.
     - Um candidato incorreto em realização positiva conta como `mislocalized_positives` (e `FN`).
     """
     n_total = len(trials)
@@ -132,6 +137,7 @@ def summarize_evaluations(trials: list[TrialEvaluation]) -> StatisticalSummary:
     tn = 0
     fp_neg = 0
     mislocalized = 0
+    extra_spurious = 0
     center_errors: list[float] = []
     width_errors: list[float] = []
 
@@ -144,6 +150,7 @@ def summarize_evaluations(trials: list[TrialEvaluation]) -> StatisticalSummary:
             n_neg_valid += 1
             if t.outcome == ScientificOutcome.CANDIDATE:
                 fp_neg += 1
+                extra_spurious += len(t.candidate_offsets_hz)
             else:
                 tn += 1
         else:
@@ -153,12 +160,13 @@ def summarize_evaluations(trials: list[TrialEvaluation]) -> StatisticalSummary:
                 and t.expected_center_hz is not None
                 and len(t.candidate_offsets_hz) > 0
             ):
-                # Procura candidato associado mais próximo da verdade de referência
+                # Regra determinística: associa no máximo 1 candidato (o de menor erro absoluto)
                 errors = [abs(c - t.expected_center_hz) for c in t.candidate_offsets_hz]
                 best_idx = int(np.argmin(errors))
                 best_err = float(errors[best_idx])
                 if best_err <= t.center_tolerance_hz:
                     tp += 1
+                    extra_spurious += max(0, len(t.candidate_offsets_hz) - 1)
                     center_errors.append(best_err)
                     if (
                         t.expected_width_hz is not None
@@ -171,6 +179,7 @@ def summarize_evaluations(trials: list[TrialEvaluation]) -> StatisticalSummary:
                 else:
                     fn += 1
                     mislocalized += 1
+                    extra_spurious += len(t.candidate_offsets_hz)
             else:
                 fn += 1
 
@@ -187,6 +196,7 @@ def summarize_evaluations(trials: list[TrialEvaluation]) -> StatisticalSummary:
         tn=tn,
         fp_negative_spectra=fp_neg,
         mislocalized_positives=mislocalized,
+        extra_spurious_candidates=extra_spurious,
         fpr_per_spectrum=clopper_pearson_ci(fp_neg, n_neg_valid),
         tpr_recovery=clopper_pearson_ci(tp, n_pos_valid),
         specificity=clopper_pearson_ci(tn, n_neg_valid),
@@ -197,11 +207,27 @@ def summarize_evaluations(trials: list[TrialEvaluation]) -> StatisticalSummary:
         p95_center_error_hz=(
             float(np.percentile(center_errors, 95)) if center_errors else None
         ),
+        iqr_center_error_hz=(
+            float(np.percentile(center_errors, 75) - np.percentile(center_errors, 25))
+            if center_errors
+            else None
+        ),
+        std_center_error_hz=(
+            float(np.std(center_errors, ddof=0)) if center_errors else None
+        ),
         median_width_error_hz=(
             float(np.median(width_errors)) if width_errors else None
         ),
         p95_width_error_hz=(
             float(np.percentile(width_errors, 95)) if width_errors else None
+        ),
+        iqr_width_error_hz=(
+            float(np.percentile(width_errors, 75) - np.percentile(width_errors, 25))
+            if width_errors
+            else None
+        ),
+        std_width_error_hz=(
+            float(np.std(width_errors, ddof=0)) if width_errors else None
         ),
     )
 
