@@ -12,6 +12,7 @@ from spaceghost_spectrum.export import (
     render_iq_spectrum_png,
     render_sg001_comparison_png,
 )
+from spaceghost_spectrum.iq_input import DEFAULT_STREAM_CHUNK_BYTES
 from spaceghost_spectrum.orchestration import (
     SG001_DEFAULT_SEED,
     SG001_DETECTION_THRESHOLD_DB,
@@ -111,6 +112,15 @@ def build_parser() -> argparse.ArgumentParser:
             f"(padrão: {SG001_DETECTION_THRESHOLD_DB})."
         ),
     )
+    iq_parser.add_argument(
+        "--chunk-bytes",
+        type=int,
+        default=DEFAULT_STREAM_CHUNK_BYTES,
+        help=(
+            "Tamanho do buffer de leitura incremental em bytes "
+            f"(padrão: {DEFAULT_STREAM_CHUNK_BYTES})."
+        ),
+    )
     return parser
 
 
@@ -172,6 +182,7 @@ def main(argv: list[str] | None = None) -> int:
             fft_size=args.fft_size,
             num_blocks=args.num_blocks,
             threshold_db_relative=args.threshold_db,
+            chunk_bytes=args.chunk_bytes,
         )
         output_dir = args.output_dir
         output_dir.mkdir(parents=True, exist_ok=True)
@@ -189,15 +200,19 @@ def main(argv: list[str] | None = None) -> int:
             if result.session.center_frequency_hz is not None
             else "null (desconhecida)"
         )
-        print("SpaceGhost-Spectrum — Análise de Sessão I/Q CU8 (SG-002)")
+        print("SpaceGhost-Spectrum — Análise Incremental de Sessão I/Q CU8 (SG-002.2)")
         print(
-            f"Sessão: {result.session.session_id} | source_kind={result.session.source_kind} | "
-            f"fs={result.session.sample_rate_hz:.1f} Hz | fc={cf_txt}"
+            f"Sessão: {result.session.session_id} | contrato={result.session.contract_version} | "
+            f"segmentos={len(result.session.segments)} | "
+            f"source_kind={result.session.source_kind} | "
+            f"origem={result.session.provenance_origin} | fs={result.session.sample_rate_hz:.1f} Hz"
+            f" | fc={cf_txt}"
         )
         print(
             f"DSP: blocos={result.dsp_params.num_blocks} x {result.dsp_params.fft_size} "
             f"(resolução={result.spectrum.frequency_resolution_hz:.2f} Hz, "
-            f"cauda descartada={result.samples_discarded_tail} amostras)"
+            f"cauda descartada={result.samples_discarded_tail} amostras, "
+            f"chunk={result.chunk_bytes} bytes)"
         )
         print(
             f"Integridade SHA-256 verificada: {result.session.sha256}\n"

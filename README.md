@@ -4,10 +4,12 @@ Motor de análise espectral do ecossistema **Hydra21**.
 
 > **Aviso científico:** Este incremento (`SG-001`) opera exclusivamente com amostras I/Q sintéticas para validação determinística do pipeline de DSP e detecção. **Não representa detecção real de hidrogênio neutro (HI 21 cm)** nem substitui calibração radiométrica ou estatística.
 
-## Registro de Pré-Implementação
+## Documentos de Referência e Estado Atual
 
 - **Diretório exclusivo:** `~/Documentos/workspace/Hydra21/spaceGhost-spectrum`
-- **Documentos Mestre / Caderno Técnico v0.1.0:** **não encontrados localmente** no workspace no momento da inicialização. Este incremento segue integralmente o escopo especificado no marco inicial, sem presumir ou inventar aprovação de decisões científicas pendentes.
+- **Caderno Técnico (`RA21-CT-002`, v0.1.0):** incorporado em [docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md](docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md).
+- **Documento Mestre (`RA21-DM-001`, v0.1.0):** consultado em modo somente leitura a partir do projeto irmão `herculoids-capture/docs/Radioastronomia_21cm_Documento_Mestre_v0.1.0.md`.
+- **Incrementos concluídos:** `SG-001` (baseline sintético), `SG-002` (adaptador SigMF `cu8` `0.1.0-provisional`) e `SG-002.2` (`capture/1` single/multissegmento, coleções SigMF `1.2.0` e processamento espectral incremental em streaming).
 - **Python e dependências fixadas:** Python `3.10.12`, `numpy==2.2.6`, `scipy==1.15.3`, `matplotlib==3.10.9`, `pytest==9.2.0`, `ruff==0.17.8`.
 
 ## Escopo do Incremento SG-001
@@ -38,21 +40,25 @@ python3 -m venv .venv
 # 4. Executar demonstração SG-001 pela CLI (gera spectrum.json, artefatos brutos e PNG)
 .venv/bin/spaceghost-spectrum sg001 --output-dir outputs/sg001
 
-# 5. Analisar uma sessão SigMF CU8 (SG-002) pela CLI
+# 5. Analisar uma sessão SigMF CU8 (0.1.0-provisional ou capture/1 multissegmento) em streaming
 .venv/bin/spaceghost-spectrum analyze-iq \
   --session-dir <caminho_da_sessao_sigmf_cu8> \
-  --output-dir outputs/sg002_demo \
-  --fft-size 256
+  --output-dir outputs/sg002_2_demo \
+  --fft-size 256 \
+  --chunk-bytes 65536
 ```
 
 ## Documentação e Governança
 
+- Caderno Técnico (`RA21-CT-002` v0.1.0): [docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md](docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md)
 - Arquitetura resumida: [docs/architecture.md](docs/architecture.md)
 - Contrato provisório `spectrum/v1`: [docs/spectrum_v1_contract.md](docs/spectrum_v1_contract.md) e [schemas/spectrum.v1.schema.json](schemas/spectrum.v1.schema.json)
-- ADRs iniciais:
+- ADRs:
   - [ADR 0001 — Arquitetura Hexagonal Simplificada](docs/adr/0001-simplified-hexagonal-architecture.md)
   - [ADR 0002 — Contrato Provisório spectrum/v1](docs/adr/0002-provisional-spectrum-v1-contract.md)
   - [ADR 0003 — Baseline DSP e Detecção SG-001](docs/adr/0003-sg001-dsp-and-detection-baseline.md)
   - [ADR 0004 — Adaptador de Entrada SigMF CU8 (SG-002)](docs/adr/0004-sigmf-cu8-herculoids-input-adapter.md)
+  - [ADR 0005 — Suporte capture/1, Multissegmento e Streaming (SG-002.2)](docs/adr/0005-capture-v1-multi-segment-and-streaming-dsp.md)
+- Histórico de mudanças: [CHANGELOG.md](CHANGELOG.md)
 - Backlog e decisões científicas pendentes: [docs/backlog.md](docs/backlog.md)
 - Diretrizes para agentes: [AGENTS.md](AGENTS.md)

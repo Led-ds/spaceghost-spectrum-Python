@@ -25,6 +25,14 @@ Schema JSON formal: [schemas/spectrum.v1.schema.json](../schemas/spectrum.v1.sch
 - Nenhuma chave extra é permitida (`additionalProperties: false`).
 - Amostras originais (`raw_iq_samples.npz`) e parâmetros/metadados do experimento (`experiment_metadata.json`) são preservados em arquivos separados para manter `spectrum.json` estritamente derivado.
 
-## Integração com Entrada C++ (Herculoids-Capture — SG-002)
+## Integração com Entrada C++ (Herculoids-Capture — SG-002 / SG-002.2)
 
-O adaptador `iq_input.py` consome sessões SigMF `1.2.0` `cu8` + `manifest.json` (`0.1.0-provisional`) conforme o contrato do `herculoids-capture`, validando formato, contagem de amostras, metadados e hashes `SHA-256`/`SHA-512`, e exportando o espectro derivado no mesmo contrato `spectrum/v1` com `source_kind = "file_iq"`.
+O adaptador `iq_input.py` consome sessões SigMF `1.2.0` `cu8` nos contratos `0.1.0-provisional` e `capture/1` (segmento único e multissegmento com `recording.sigmf-collection`), validando formato, continuidade de `session_sample_offset`, metadados e hashes `SHA-256`/`SHA-512` em streaming, e exportando o espectro derivado no mesmo contrato `spectrum/v1` com `source_kind = "file_iq"`.
+
+## Compatibilidade com Java (`impossibles-observatory`, IO-001.C)
+
+Validado em modo somente leitura contra `impossibles-observatory/schemas/spectrum-v1.schema.json`:
+- Mesmas 9 chaves obrigatórias (`additionalProperties: false`).
+- `source_kind`: `["synthetic", "file_iq"]` (idêntico).
+- `len(offset_hz) == len(power_db_relative) == fft_size` (idêntico).
+- `center_frequency_hz`: `null` ou número finito positivo (`> 0` no Java). Sessões em banda base relativa enviam `null`.

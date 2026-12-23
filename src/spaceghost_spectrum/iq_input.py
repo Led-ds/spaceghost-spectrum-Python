@@ -1,4 +1,9 @@
-"""Adaptador de entrada isolado para sessões SigMF CU8 do Herculoids-Capture."""
+"""Adaptador de entrada isolado para sessões SigMF CU8 do Herculoids-Capture.
+
+Suporta os contratos `0.1.0-provisional` (legado, segmento único) e `capture/1`
+(segmento único e multissegmento com `recording.sigmf-collection`), com verificação
+incremental de integridade (SHA-256/SHA-512 por segmento e global) e leitura em streaming.
+"""
 
 from __future__ import annotations
 
@@ -12,20 +17,32 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
-from spaceghost_spectrum.models import LoadedIqSession
+from spaceghost_spectrum.dsp import LinearPowerSpectrumAccumulator
+from spaceghost_spectrum.models import (
+    IqSegmentDescriptor,
+    IqSessionDescriptor,
+    LoadedIqSession,
+)
 
 HERCULOIDS_CONTRACT_VERSION = "0.1.0-provisional"
+HERCULOIDS_CAPTURE_V1_CONTRACT = "capture/1"
+SUPPORTED_CONTRACT_VERSIONS = frozenset(
+    {HERCULOIDS_CONTRACT_VERSION, HERCULOIDS_CAPTURE_V1_CONTRACT}
+)
 SIGMF_EXPECTED_VERSION = "1.2.0"
 CU8_DATATYPE = "cu8"
 CU8_BYTES_PER_SAMPLE = 2
 CU8_OFFSET = 127.5
 CU8_SCALE = 127.5
+DEFAULT_STREAM_CHUNK_BYTES = 65_536  # 64 KiB = 32.768 amostras complexas por bloco de leitura
 SUPPORTED_SOURCE_KINDS = frozenset({"file_iq"})
 
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _SHA512_RE = re.compile(r"^[0-9a-f]{128}$")
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$")
+_CAPTURE_V1_SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 
-_MANIFEST_REQUIRED_KEYS = frozenset(
+_MANIFEST_PROVISIONAL_KEYS = frozenset(
     {
         "contract_version",
         "session_id",
@@ -44,20 +61,77 @@ _MANIFEST_REQUIRED_KEYS = frozenset(
         "files",
     }
 )
+_MANIFEST_CAPTURE_V1_KEYS = _MANIFEST_PROVISIONAL_KEYS | frozenset({"segments"})
+_SEGMENT_REQUIRED_KEYS = frozenset(
+    {
+        "index",
+        "name",
+        "data",
+        "meta",
+        "session_sample_offset",
+        "sample_count",
+        "byte_count",
+        "sha256",
+        "sha512",
+    }
+)
 _IQ_ENCODING_REQUIRED_KEYS = frozenset({"format", "bytes_per_sample", "order", "offset", "scale"})
 _INTEGRITY_REQUIRED_KEYS = frozenset(
     {"algorithm", "recording_data_sha256", "recording_data_sha512"}
 )
-_FILES_REQUIRED_KEYS = frozenset({"data", "meta", "manifest"})
+_FILES_PROVISIONAL_KEYS = frozenset({"data", "meta", "manifest"})
+_FILES_CAPTURE_V1_ALLOWED_KEYS = frozenset({"data", "meta", "collection", "manifest"})
 _POINTING_ALLOWED_KEYS = frozenset({"ra_deg", "dec_deg", "az_deg", "el_deg", "frame"})
 
 
 def _is_finite_number(value: Any) -> bool:
+    """Verifica se o valor é int/float (não bool) finito."""
     return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
+def _is_non_negative_int(value: Any) -> bool:
+    """Verifica se o valor é inteiro não negativo (excluindo bool)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def _is_positive_int(value: Any) -> bool:
+    """Verifica se o valor é inteiro estritamente positivo (excluindo bool)."""
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _resolve_safe_session_file(session_dir: Path, filename: Any, label: str) -> Path:
+    """Valida e resolve nome de arquivo relativo estritamente contido em `session_dir`.
+
+    Rejeita caminhos absolutos, separadores de diretório, `..`, symlinks e qualquer
+    referência que escape do diretório autorizado da sessão.
+    """
+    if not isinstance(filename, str) or not filename:
+        raise ValueError(f"Nome de arquivo inválido para {label}: {filename!r}.")
+    if (
+        Path(filename).is_absolute()
+        or "/" in filename
+        or "\\" in filename
+        or ".." in filename
+        or not _SAFE_FILENAME_RE.match(filename)
+    ):
+        raise ValueError(
+            f"Caminho inseguro rejeitado para {label}: {filename!r} "
+            "(apenas nomes relativos simples dentro do diretório da sessão são permitidos)."
+        )
+
+    candidate = session_dir / filename
+    if candidate.is_symlink():
+        raise ValueError(f"Link simbólico não permitido para {label}: {candidate}.")
+
+    resolved_root = session_dir.resolve()
+    resolved_candidate = candidate.resolve()
+    if resolved_candidate.parent != resolved_root:
+        raise ValueError(
+            f"Referência para {label} escapa do diretório autorizado da sessão: {filename!r}."
+        )
+    if not candidate.is_file():
+        raise FileNotFoundError(f"Arquivo obrigatório ausente ({label}): {candidate}")
+    return candidate
 
 
 def decode_cu8_bytes(
@@ -102,35 +176,31 @@ def decode_cu8_bytes(
     return iq
 
 
-def _load_json_object(path: Path, label: str) -> dict[str, Any]:
+def _load_json_object_and_sha512(path: Path, label: str) -> tuple[dict[str, Any], str]:
+    """Lê um arquivo JSON como objeto e retorna `(dict, sha512_hex_dos_bytes)`."""
     if not path.is_file():
         raise FileNotFoundError(f"Arquivo obrigatório ausente ({label}): {path}")
+    raw_bytes = path.read_bytes()
+    sha512_hex = hashlib.sha512(raw_bytes).hexdigest()
     try:
-        parsed = json.loads(path.read_text(encoding="utf-8"))
-    except json.JSONDecodeError as exc:
+        parsed = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"JSON inválido em {label} ({path}): {exc}") from exc
     if not isinstance(parsed, dict):
         raise ValueError(f"Conteúdo de {label} ({path}) deve ser um objeto JSON.")
-    return parsed
+    return parsed, sha512_hex
 
 
-def _validate_manifest(manifest: dict[str, Any]) -> None:
-    keys = set(manifest.keys())
-    if keys != _MANIFEST_REQUIRED_KEYS:
-        missing = sorted(_MANIFEST_REQUIRED_KEYS - keys)
-        extra = sorted(keys - _MANIFEST_REQUIRED_KEYS)
-        raise ValueError(
-            f"manifest.json incompatível com contrato {HERCULOIDS_CONTRACT_VERSION}. "
-            f"Faltando={missing}, Extras={extra}."
-        )
-
-    if manifest["contract_version"] != HERCULOIDS_CONTRACT_VERSION:
-        raise ValueError(
-            f"contract_version não suportada: {manifest['contract_version']!r} "
-            f"(esperado {HERCULOIDS_CONTRACT_VERSION!r})."
-        )
-    if not isinstance(manifest["session_id"], str) or not manifest["session_id"].strip():
+def _validate_common_manifest_fields(manifest: dict[str, Any], contract_version: str) -> None:
+    """Valida campos comuns entre `0.1.0-provisional` e `capture/1`."""
+    session_id = manifest["session_id"]
+    if not isinstance(session_id, str) or not session_id.strip():
         raise ValueError("manifest.session_id deve ser uma string não vazia.")
+    if contract_version == HERCULOIDS_CAPTURE_V1_CONTRACT and not _CAPTURE_V1_SESSION_ID_RE.match(
+        session_id
+    ):
+        raise ValueError(f"manifest.session_id inválido para capture/1: {session_id!r}.")
+
     if manifest["source_kind"] not in SUPPORTED_SOURCE_KINDS:
         raise ValueError(
             f"manifest.source_kind não suportado: {manifest['source_kind']!r} "
@@ -221,8 +291,169 @@ def _validate_manifest(manifest: dict[str, Any]) -> None:
             "manifest.integrity.recording_data_sha512 deve ser hex SHA-512 (128 chars)."
         )
 
+
+def _validate_manifest_structure(manifest: dict[str, Any]) -> str:
+    """Identifica a versão contratual e valida as chaves de topo de `manifest.json`."""
+    contract_version = manifest.get("contract_version")
+    if contract_version not in SUPPORTED_CONTRACT_VERSIONS:
+        raise ValueError(
+            f"contract_version não suportada: {contract_version!r} "
+            f"(suportadas: {sorted(SUPPORTED_CONTRACT_VERSIONS)})."
+        )
+
+    expected_keys = (
+        _MANIFEST_PROVISIONAL_KEYS
+        if contract_version == HERCULOIDS_CONTRACT_VERSION
+        else _MANIFEST_CAPTURE_V1_KEYS
+    )
+    keys = set(manifest.keys())
+    if keys != expected_keys:
+        missing = sorted(expected_keys - keys)
+        extra = sorted(keys - expected_keys)
+        raise ValueError(
+            f"manifest.json incompatível com contrato {contract_version}. "
+            f"Faltando={missing}, Extras={extra}."
+        )
+
+    _validate_common_manifest_fields(manifest, str(contract_version))
+    return str(contract_version)
+
+
+def _validate_sigmf_meta(
+    sigmf_meta: dict[str, Any],
+    manifest: dict[str, Any],
+    *,
+    expected_data_sha512: str,
+    is_first_segment: bool,
+    meta_label: str,
+) -> str | None:
+    """Valida metadados SigMF 1.2.0 de um segmento e retorna `core:description` se presente."""
+    global_obj = sigmf_meta.get("global")
+    captures = sigmf_meta.get("captures")
+    annotations = sigmf_meta.get("annotations")
+
+    if not isinstance(global_obj, dict):
+        raise ValueError(f"{meta_label} deve conter objeto 'global'.")
+    if not isinstance(captures, list) or len(captures) == 0 or not isinstance(captures[0], dict):
+        raise ValueError(f"{meta_label} deve conter lista 'captures' não vazia.")
+    if not isinstance(annotations, list):
+        raise ValueError(f"{meta_label} deve conter lista 'annotations'.")
+
+    if global_obj.get("core:datatype") != CU8_DATATYPE:
+        raise ValueError(
+            f"SigMF core:datatype incompatível em {meta_label}: "
+            f"{global_obj.get('core:datatype')!r} (esperado {CU8_DATATYPE!r})."
+        )
+    if global_obj.get("core:version") != SIGMF_EXPECTED_VERSION:
+        raise ValueError(
+            f"SigMF core:version incompatível em {meta_label}: "
+            f"{global_obj.get('core:version')!r} (esperado {SIGMF_EXPECTED_VERSION!r})."
+        )
+
+    sigmf_sr = global_obj.get("core:sample_rate")
+    if not _is_finite_number(sigmf_sr) or not math.isclose(
+        float(sigmf_sr), float(manifest["sample_rate_hz"]), rel_tol=1e-12, abs_tol=0.0
+    ):
+        raise ValueError(
+            f"Inconsistência de sample_rate entre {meta_label} ({sigmf_sr!r}) "
+            f"e manifest.json ({manifest['sample_rate_hz']!r})."
+        )
+
+    if global_obj.get("core:sha512") != expected_data_sha512:
+        raise ValueError(
+            f"Inconsistência de core:sha512 entre {meta_label} e o manifesto da sessão."
+        )
+
+    first_capture = captures[0]
+    if first_capture.get("core:sample_start") != 0 or isinstance(
+        first_capture.get("core:sample_start"), bool
+    ):
+        raise ValueError(f"{meta_label} captures[0].core:sample_start deve ser 0.")
+
+    sigmf_freq = first_capture.get("core:frequency")
+    manifest_freq = manifest["center_frequency_hz"]
+    if (sigmf_freq is None) != (manifest_freq is None):
+        raise ValueError(
+            f"Inconsistência de frequência central entre {meta_label} e manifest.json."
+        )
+    if sigmf_freq is not None and (
+        not _is_finite_number(sigmf_freq)
+        or not math.isclose(float(sigmf_freq), float(manifest_freq), rel_tol=1e-12, abs_tol=0.0)
+    ):
+        raise ValueError(
+            f"Frequência central diverge entre {meta_label} ({sigmf_freq!r}) "
+            f"e manifest.json ({manifest_freq!r})."
+        )
+
+    sigmf_dt = first_capture.get("core:datetime")
+    manifest_dt = manifest["utc_start"]
+    if is_first_segment:
+        if sigmf_dt != manifest_dt:
+            raise ValueError(
+                f"Inconsistência de utc_start / core:datetime entre {meta_label} e manifest.json."
+            )
+    elif sigmf_dt is not None:
+        # Conforme contrato HC-004.A, utc_start só é gravado no segmento 0 para não inventar tempos
+        raise ValueError(
+            f"{meta_label} não deve declarar core:datetime em segmentos subsequentes ao índice 0."
+        )
+
+    description = global_obj.get("core:description")
+    return str(description) if isinstance(description, str) and description.strip() else None
+
+
+def _validate_sigmf_collection(
+    collection_path: Path,
+    segments: tuple[IqSegmentDescriptor, ...],
+) -> None:
+    """Valida `recording.sigmf-collection` (SigMF 1.2.0) contra a ordem e hashes dos segmentos."""
+    coll_doc, _ = _load_json_object_and_sha512(collection_path, collection_path.name)
+    collection_obj = coll_doc.get("collection")
+    if not isinstance(collection_obj, dict):
+        raise ValueError(f"Estrutura SigMF inválida em {collection_path.name}: falta 'collection'.")
+    if collection_obj.get("core:version") != SIGMF_EXPECTED_VERSION:
+        raise ValueError(
+            f"Versão SigMF incompatível em {collection_path.name}: "
+            f"{collection_obj.get('core:version')!r} (esperado {SIGMF_EXPECTED_VERSION!r})."
+        )
+
+    streams = collection_obj.get("core:streams")
+    if not isinstance(streams, list) or len(streams) != len(segments):
+        raise ValueError(
+            f"Contagem de core:streams em {collection_path.name} incompatível com segments[] "
+            f"(esperado {len(segments)})."
+        )
+
+    for idx, (stream_entry, seg) in enumerate(zip(streams, segments, strict=True)):
+        if not isinstance(stream_entry, dict):
+            raise ValueError(f"core:streams[{idx}] em {collection_path.name} deve ser um objeto.")
+        if stream_entry.get("name") != seg.name:
+            raise ValueError(
+                f"core:streams[{idx}].name ({stream_entry.get('name')!r}) diverge de "
+                f"segments[{idx}].name ({seg.name!r})."
+            )
+        if stream_entry.get("hash") != seg.meta_sha512:
+            raise ValueError(
+                f"core:streams[{idx}].hash diverge do SHA-512 real de {seg.meta_path.name}."
+            )
+
+
+def _infer_provenance_origin(description: str | None) -> str:
+    """Preserva indicação explícita de origem sintética sem presumir observação real."""
+    if description is not None and "sintet" in description.lower() or (
+        description is not None and "synthetic" in description.lower()
+    ):
+        return "synthetic"
+    return "file_iq"
+
+
+def _build_provisional_segments(
+    session_dir: Path,
+    manifest: dict[str, Any],
+) -> tuple[tuple[IqSegmentDescriptor, ...], Path | None, str | None]:
+    """Valida `files` e `.sigmf-meta` do contrato legado `0.1.0-provisional`."""
     files = manifest["files"]
-    if not isinstance(files, dict) or set(files.keys()) != _FILES_REQUIRED_KEYS:
+    if not isinstance(files, dict) or set(files.keys()) != _FILES_PROVISIONAL_KEYS:
         raise ValueError("manifest.files possui estrutura inválida.")
     if (
         files["data"] != "recording.sigmf-data"
@@ -231,147 +462,220 @@ def _validate_manifest(manifest: dict[str, Any]) -> None:
     ):
         raise ValueError(f"manifest.files incompatível com nomes contratuais: {files!r}.")
 
+    data_path = _resolve_safe_session_file(session_dir, files["data"], "recording.sigmf-data")
+    meta_path = _resolve_safe_session_file(session_dir, files["meta"], "recording.sigmf-meta")
+    sigmf_meta, meta_sha512 = _load_json_object_and_sha512(meta_path, meta_path.name)
 
-def _validate_sigmf_meta(sigmf_meta: dict[str, Any], manifest: dict[str, Any]) -> None:
-    global_obj = sigmf_meta.get("global")
-    captures = sigmf_meta.get("captures")
-    annotations = sigmf_meta.get("annotations")
+    expected_sha256 = str(manifest["integrity"]["recording_data_sha256"])
+    expected_sha512 = str(manifest["integrity"]["recording_data_sha512"])
+    description = _validate_sigmf_meta(
+        sigmf_meta,
+        manifest,
+        expected_data_sha512=expected_sha512,
+        is_first_segment=True,
+        meta_label=meta_path.name,
+    )
 
-    if not isinstance(global_obj, dict):
-        raise ValueError("recording.sigmf-meta deve conter objeto 'global'.")
-    if not isinstance(captures, list) or len(captures) == 0 or not isinstance(captures[0], dict):
-        raise ValueError("recording.sigmf-meta deve conter lista 'captures' não vazia.")
-    if not isinstance(annotations, list):
-        raise ValueError("recording.sigmf-meta deve conter lista 'annotations'.")
+    segment = IqSegmentDescriptor(
+        index=0,
+        name="recording",
+        data_path=data_path,
+        meta_path=meta_path,
+        session_sample_offset=0,
+        sample_count=int(manifest["total_samples"]),
+        byte_count=int(manifest["total_bytes"]),
+        expected_sha256=expected_sha256,
+        expected_sha512=expected_sha512,
+        meta_sha512=meta_sha512,
+    )
+    return (segment,), None, description
 
-    if global_obj.get("core:datatype") != CU8_DATATYPE:
-        raise ValueError(
-            f"SigMF core:datatype incompatível: {global_obj.get('core:datatype')!r} "
-            f"(esperado {CU8_DATATYPE!r})."
-        )
-    if global_obj.get("core:version") != SIGMF_EXPECTED_VERSION:
-        raise ValueError(
-            f"SigMF core:version incompatível: {global_obj.get('core:version')!r} "
-            f"(esperado {SIGMF_EXPECTED_VERSION!r})."
-        )
 
-    sigmf_sr = global_obj.get("core:sample_rate")
-    if not _is_finite_number(sigmf_sr) or not math.isclose(
-        float(sigmf_sr), float(manifest["sample_rate_hz"]), rel_tol=1e-12, abs_tol=0.0
+def _build_capture_v1_segments(
+    session_dir: Path,
+    manifest: dict[str, Any],
+) -> tuple[tuple[IqSegmentDescriptor, ...], Path | None, str | None]:
+    """Valida `segments[]`, `files`, `.sigmf-meta` por segmento e coleção em `capture/1`."""
+    raw_segments = manifest["segments"]
+    if not isinstance(raw_segments, list) or len(raw_segments) == 0:
+        raise ValueError("manifest.segments deve ser uma lista não vazia em capture/1.")
+
+    files = manifest["files"]
+    if not isinstance(files, dict) or not set(files.keys()).issubset(
+        _FILES_CAPTURE_V1_ALLOWED_KEYS
     ):
-        raise ValueError(
-            f"Inconsistência de sample_rate entre recording.sigmf-meta ({sigmf_sr!r}) "
-            f"e manifest.json ({manifest['sample_rate_hz']!r})."
+        raise ValueError(f"manifest.files possui chaves não permitidas em capture/1: {files!r}.")
+    if files.get("manifest") != "manifest.json":
+        raise ValueError("manifest.files.manifest deve ser 'manifest.json'.")
+
+    seen_names: set[str] = set()
+    seen_data_files: set[str] = set()
+    seen_meta_files: set[str] = set()
+    segments: list[IqSegmentDescriptor] = []
+    expected_offset = 0
+    accumulated_samples = 0
+    accumulated_bytes = 0
+    first_description: str | None = None
+
+    for expected_idx, item in enumerate(raw_segments):
+        if not isinstance(item, dict) or set(item.keys()) != _SEGMENT_REQUIRED_KEYS:
+            raise ValueError(f"Segmento [{expected_idx}] possui estrutura inválida em capture/1.")
+
+        seg_index = item["index"]
+        if not _is_non_negative_int(seg_index) or seg_index != expected_idx:
+            raise ValueError(
+                f"Índice de segmento fora de ordem: esperado {expected_idx}, "
+                f"recebido {seg_index!r}."
+            )
+
+        seg_name = item["name"]
+        if not isinstance(seg_name, str) or not seg_name.strip():
+            raise ValueError(f"Nome inválido no segmento [{expected_idx}].")
+        if seg_name in seen_names:
+            raise ValueError(f"Nome de segmento duplicado: {seg_name!r}.")
+        seen_names.add(seg_name)
+
+        data_name = item["data"]
+        meta_name = item["meta"]
+        if data_name in seen_data_files:
+            raise ValueError(f"Arquivo de dados duplicado entre segmentos: {data_name!r}.")
+        if meta_name in seen_meta_files:
+            raise ValueError(f"Arquivo de metadados duplicado entre segmentos: {meta_name!r}.")
+        seen_data_files.add(str(data_name))
+        seen_meta_files.add(str(meta_name))
+
+        data_path = _resolve_safe_session_file(
+            session_dir, data_name, f"segments[{expected_idx}].data"
+        )
+        meta_path = _resolve_safe_session_file(
+            session_dir, meta_name, f"segments[{expected_idx}].meta"
         )
 
-    sigmf_sha512 = global_obj.get("core:sha512")
-    if sigmf_sha512 != manifest["integrity"]["recording_data_sha512"]:
+        seg_offset = item["session_sample_offset"]
+        if not _is_non_negative_int(seg_offset) or seg_offset != expected_offset:
+            raise ValueError(
+                f"Descontinuidade em segments[{expected_idx}].session_sample_offset: "
+                f"esperado {expected_offset}, recebido {seg_offset!r}."
+            )
+
+        sample_count = item["sample_count"]
+        byte_count = item["byte_count"]
+        if not _is_positive_int(sample_count):
+            raise ValueError(f"segments[{expected_idx}].sample_count deve ser inteiro positivo.")
+        if not _is_positive_int(byte_count) or byte_count != sample_count * CU8_BYTES_PER_SAMPLE:
+            raise ValueError(
+                f"Inconsistência em segments[{expected_idx}]: byte_count ({byte_count}) != "
+                f"sample_count ({sample_count}) * {CU8_BYTES_PER_SAMPLE}."
+            )
+
+        seg_sha256 = item["sha256"]
+        seg_sha512 = item["sha512"]
+        if not isinstance(seg_sha256, str) or not _SHA256_RE.match(seg_sha256):
+            raise ValueError(f"segments[{expected_idx}].sha256 inválido.")
+        if not isinstance(seg_sha512, str) or not _SHA512_RE.match(seg_sha512):
+            raise ValueError(f"segments[{expected_idx}].sha512 inválido.")
+
+        sigmf_meta, meta_sha512 = _load_json_object_and_sha512(meta_path, meta_path.name)
+        desc = _validate_sigmf_meta(
+            sigmf_meta,
+            manifest,
+            expected_data_sha512=seg_sha512,
+            is_first_segment=(expected_idx == 0),
+            meta_label=meta_path.name,
+        )
+        if expected_idx == 0:
+            first_description = desc
+
+        segments.append(
+            IqSegmentDescriptor(
+                index=expected_idx,
+                name=seg_name,
+                data_path=data_path,
+                meta_path=meta_path,
+                session_sample_offset=seg_offset,
+                sample_count=sample_count,
+                byte_count=byte_count,
+                expected_sha256=seg_sha256,
+                expected_sha512=seg_sha512,
+                meta_sha512=meta_sha512,
+            )
+        )
+        expected_offset += sample_count
+        accumulated_samples += sample_count
+        accumulated_bytes += byte_count
+
+    if accumulated_samples != int(manifest["total_samples"]):
         raise ValueError(
-            "Inconsistência de core:sha512 entre recording.sigmf-meta e manifest.json."
+            f"Soma de sample_count dos segmentos ({accumulated_samples}) diverge de "
+            f"manifest.total_samples ({manifest['total_samples']})."
+        )
+    if accumulated_bytes != int(manifest["total_bytes"]):
+        raise ValueError(
+            f"Soma de byte_count dos segmentos ({accumulated_bytes}) diverge de "
+            f"manifest.total_bytes ({manifest['total_bytes']})."
         )
 
-    first_capture = captures[0]
-    if first_capture.get("core:sample_start") != 0 or isinstance(
-        first_capture.get("core:sample_start"), bool
-    ):
-        raise ValueError("recording.sigmf-meta captures[0].core:sample_start deve ser 0.")
+    segments_tuple = tuple(segments)
+    collection_path: Path | None = None
 
-    sigmf_freq = first_capture.get("core:frequency")
-    manifest_freq = manifest["center_frequency_hz"]
-    if (sigmf_freq is None) != (manifest_freq is None):
-        raise ValueError(
-            "Inconsistência de frequência central entre recording.sigmf-meta e manifest.json."
+    if len(segments_tuple) == 1:
+        if files.get("data") != segments_tuple[0].data_path.name or (
+            files.get("meta") != segments_tuple[0].meta_path.name
+        ):
+            raise ValueError(
+                "Sessão capture/1 de segmento único deve declarar files.data e files.meta "
+                "coerentes com segments[0]."
+            )
+        if "collection" in files:
+            collection_path = _resolve_safe_session_file(
+                session_dir, files["collection"], "manifest.files.collection"
+            )
+            _validate_sigmf_collection(collection_path, segments_tuple)
+    else:
+        if "collection" not in files:
+            raise ValueError(
+                "Sessão capture/1 multissegmento deve declarar manifest.files.collection."
+            )
+        if "data" in files or "meta" in files:
+            raise ValueError(
+                "Sessão capture/1 multissegmento não deve declarar files.data/files.meta "
+                "de segmento único."
+            )
+        collection_path = _resolve_safe_session_file(
+            session_dir, files["collection"], "manifest.files.collection"
         )
-    if sigmf_freq is not None and (
-        not _is_finite_number(sigmf_freq)
-        or not math.isclose(float(sigmf_freq), float(manifest_freq), rel_tol=1e-12, abs_tol=0.0)
-    ):
-        raise ValueError(
-            f"Frequência central diverge entre recording.sigmf-meta ({sigmf_freq!r}) "
-            f"e manifest.json ({manifest_freq!r})."
-        )
+        _validate_sigmf_collection(collection_path, segments_tuple)
 
-    sigmf_dt = first_capture.get("core:datetime")
-    manifest_dt = manifest["utc_start"]
-    if sigmf_dt != manifest_dt:
-        raise ValueError(
-            "Inconsistência de utc_start / core:datetime entre recording.sigmf-meta "
-            "e manifest.json."
-        )
+    return segments_tuple, collection_path, first_description
 
 
-def load_herculoids_session(session_dir: Path) -> LoadedIqSession:
-    """Carrega, valida e decodifica uma sessão SigMF CU8 publicada pelo Herculoids-Capture.
+def inspect_iq_session(session_dir: Path) -> IqSessionDescriptor:
+    """Inspeciona e valida metadados, caminhos, segmentos e coleção SigMF sem carregar os dados I/Q.
 
-    Verifica:
-    - Conformidade do manifest.json (0.1.0-provisional) e recording.sigmf-meta (SigMF 1.2.0).
-    - Consistência de sample_rate_hz, center_frequency_hz, utc_start e contagem de amostras.
-    - Tamanho exato de recording.sigmf-data (detecta truncamento ou excesso).
-    - Integridade criptográfica SHA-256 e SHA-512 de recording.sigmf-data.
-    - Preserva os bytes originais e metadados sem inventar campos ausentes.
+    Normaliza tanto `0.1.0-provisional` quanto `capture/1` (segmento único ou multissegmento)
+    para um único modelo interno `IqSessionDescriptor`.
     """
     resolved_dir = Path(session_dir)
     if not resolved_dir.is_dir():
         raise FileNotFoundError(f"Diretório de sessão inexistente: {resolved_dir}")
 
-    manifest_path = resolved_dir / "manifest.json"
-    manifest = _load_json_object(manifest_path, "manifest.json")
-    _validate_manifest(manifest)
+    manifest_path = _resolve_safe_session_file(resolved_dir, "manifest.json", "manifest.json")
+    manifest, _ = _load_json_object_and_sha512(manifest_path, "manifest.json")
+    contract_version = _validate_manifest_structure(manifest)
 
-    meta_path = resolved_dir / manifest["files"]["meta"]
-    sigmf_meta = _load_json_object(meta_path, "recording.sigmf-meta")
-    _validate_sigmf_meta(sigmf_meta, manifest)
+    if contract_version == HERCULOIDS_CONTRACT_VERSION:
+        segments, collection_path, description = _build_provisional_segments(resolved_dir, manifest)
+    else:
+        segments, collection_path, description = _build_capture_v1_segments(resolved_dir, manifest)
 
-    data_path = resolved_dir / manifest["files"]["data"]
-    if not data_path.is_file():
-        raise FileNotFoundError(f"Arquivo binário I/Q ausente: {data_path}")
-
-    raw_bytes = data_path.read_bytes()
-    expected_bytes = int(manifest["total_bytes"])
-    if len(raw_bytes) != expected_bytes:
-        raise ValueError(
-            f"Tamanho de recording.sigmf-data incompatível com o manifesto "
-            f"(possível arquivo truncado ou corrompido): lidos {len(raw_bytes)} bytes, "
-            f"esperados {expected_bytes} bytes."
-        )
-
-    actual_sha256 = hashlib.sha256(raw_bytes).hexdigest()
-    expected_sha256 = manifest["integrity"]["recording_data_sha256"]
-    if actual_sha256 != expected_sha256:
-        raise ValueError(
-            "Falha de integridade SHA-256 em recording.sigmf-data: "
-            f"calculado={actual_sha256}, esperado={expected_sha256}."
-        )
-
-    actual_sha512 = hashlib.sha512(raw_bytes).hexdigest()
-    expected_sha512 = manifest["integrity"]["recording_data_sha512"]
-    if actual_sha512 != expected_sha512:
-        raise ValueError(
-            "Falha de integridade SHA-512 em recording.sigmf-data: "
-            f"calculado={actual_sha512}, esperado={expected_sha512}."
-        )
-
-    iq_encoding = manifest["iq_encoding"]
-    iq_samples = decode_cu8_bytes(
-        raw_bytes,
-        offset=float(iq_encoding["offset"]),
-        scale=float(iq_encoding["scale"]),
-    )
-
-    if iq_samples.size != int(manifest["total_samples"]):
-        raise ValueError(
-            f"Contagem de amostras decodificadas ({iq_samples.size}) diverge de "
-            f"manifest.total_samples ({manifest['total_samples']})."
-        )
-
-    return LoadedIqSession(
+    iq_enc = manifest["iq_encoding"]
+    return IqSessionDescriptor(
         session_id=str(manifest["session_id"]),
         source_kind=str(manifest["source_kind"]),
-        contract_version=str(manifest["contract_version"]),
+        contract_version=contract_version,
         session_dir=resolved_dir,
-        data_path=data_path,
-        meta_path=meta_path,
         manifest_path=manifest_path,
+        collection_path=collection_path,
         sample_rate_hz=float(manifest["sample_rate_hz"]),
         center_frequency_hz=(
             float(manifest["center_frequency_hz"])
@@ -382,10 +686,229 @@ def load_herculoids_session(session_dir: Path) -> LoadedIqSession:
         gain_db=float(manifest["gain_db"]) if manifest["gain_db"] is not None else None,
         pointing=dict(manifest["pointing"]) if manifest["pointing"] is not None else None,
         datatype=str(manifest["datatype"]),
+        iq_offset=float(iq_enc["offset"]),
+        iq_scale=float(iq_enc["scale"]),
         total_samples=int(manifest["total_samples"]),
-        total_bytes=expected_bytes,
-        sha256=actual_sha256,
-        sha512=actual_sha512,
+        total_bytes=int(manifest["total_bytes"]),
+        sha256=str(manifest["integrity"]["recording_data_sha256"]),
+        sha512=str(manifest["integrity"]["recording_data_sha512"]),
+        segments=segments,
+        provenance_origin=_infer_provenance_origin(description),
+    )
+
+
+def stream_verified_iq_to_accumulator(
+    descriptor: IqSessionDescriptor,
+    accumulator: LinearPowerSpectrumAccumulator,
+    *,
+    fft_size: int,
+    max_blocks: int | None = None,
+    chunk_bytes: int = DEFAULT_STREAM_CHUNK_BYTES,
+) -> tuple[int, int]:
+    """Lê segmentos CU8 em streaming, valida SHA-256/SHA-512 e acumula blocos FFT em passada única.
+
+    Invariantes garantidas:
+    - Os exatos bytes alimentados aos hashes são os bytes decodificados para o DSP.
+    - Amostras remanescentes (< `fft_size`) são preservadas entre chunks e segmentos contínuos.
+    - A cauda incompleta é descartada apenas ao final da sessão.
+    - Todos os segmentos e o hash global concatenado são verificados integralmente; qualquer
+      truncamento ou divergência de hash levanta `ValueError` antes da conclusão.
+    """
+    if not _is_positive_int(chunk_bytes) or chunk_bytes < CU8_BYTES_PER_SAMPLE:
+        raise ValueError("chunk_bytes deve ser um inteiro >= 2.")
+    # Garante leitura alinhada a pares de bytes (I, Q)
+    aligned_chunk_bytes = chunk_bytes - (chunk_bytes % CU8_BYTES_PER_SAMPLE)
+
+    global_sha256 = hashlib.sha256()
+    global_sha512 = hashlib.sha512()
+    global_bytes_read = 0
+
+    # Buffer de continuidade entre chunks/segmentos: sempre menor que fft_size amostras
+    carry_iq = np.empty(0, dtype=np.complex128)
+    blocks_fed = 0
+
+    for seg in descriptor.segments:
+        seg_sha256 = hashlib.sha256()
+        seg_sha512 = hashlib.sha512()
+        seg_bytes_read = 0
+        pending_odd_byte = b""
+
+        with seg.data_path.open("rb") as fh:
+            while True:
+                chunk = fh.read(aligned_chunk_bytes)
+                if not chunk:
+                    break
+
+                seg_sha256.update(chunk)
+                seg_sha512.update(chunk)
+                global_sha256.update(chunk)
+                global_sha512.update(chunk)
+                seg_bytes_read += len(chunk)
+                global_bytes_read += len(chunk)
+
+                # Só decodifica/acumula se ainda faltam blocos FFT a alimentar;
+                # porém continua lendo/hasheando até o fim para garantir integridade total.
+                if max_blocks is not None and blocks_fed >= max_blocks:
+                    continue
+
+                data_for_decode = pending_odd_byte + chunk
+                if len(data_for_decode) % CU8_BYTES_PER_SAMPLE != 0:
+                    pending_odd_byte = data_for_decode[-1:]
+                    data_for_decode = data_for_decode[:-1]
+                else:
+                    pending_odd_byte = b""
+
+                if not data_for_decode:
+                    continue
+
+                iq_chunk = decode_cu8_bytes(
+                    data_for_decode,
+                    offset=descriptor.iq_offset,
+                    scale=descriptor.iq_scale,
+                )
+                combined = np.concatenate((carry_iq, iq_chunk)) if carry_iq.size > 0 else iq_chunk
+                available_blocks = combined.size // fft_size
+
+                if available_blocks > 0:
+                    if max_blocks is not None:
+                        remaining = max_blocks - blocks_fed
+                        take_blocks = min(available_blocks, remaining)
+                    else:
+                        take_blocks = available_blocks
+
+                    used = take_blocks * fft_size
+                    blocks_view = np.reshape(combined[:used], (take_blocks, fft_size))
+                    accumulator.add_blocks(blocks_view)
+                    blocks_fed += take_blocks
+
+                    if max_blocks is not None and blocks_fed >= max_blocks:
+                        carry_iq = np.empty(0, dtype=np.complex128)
+                    else:
+                        carry_iq = combined[used:].copy()
+                else:
+                    carry_iq = combined.copy()
+
+        if seg_bytes_read != seg.byte_count:
+            raise ValueError(
+                f"Tamanho de {seg.data_path.name} incompatível com o manifesto "
+                f"(possível arquivo truncado ou corrompido): lidos {seg_bytes_read} bytes, "
+                f"esperados {seg.byte_count} bytes."
+            )
+        if seg_bytes_read % CU8_BYTES_PER_SAMPLE != 0:
+            raise ValueError(
+                f"Arquivo {seg.data_path.name} truncado: {seg_bytes_read} bytes "
+                "não alinhados a CU8."
+            )
+
+        actual_seg_sha256 = seg_sha256.hexdigest()
+        if actual_seg_sha256 != seg.expected_sha256:
+            raise ValueError(
+                f"Falha de integridade SHA-256 em {seg.data_path.name}: "
+                f"calculado={actual_seg_sha256}, esperado={seg.expected_sha256}."
+            )
+        actual_seg_sha512 = seg_sha512.hexdigest()
+        if actual_seg_sha512 != seg.expected_sha512:
+            raise ValueError(
+                f"Falha de integridade SHA-512 em {seg.data_path.name}: "
+                f"calculado={actual_seg_sha512}, esperado={seg.expected_sha512}."
+            )
+
+    if global_bytes_read != descriptor.total_bytes:
+        raise ValueError(
+            f"Total global de bytes lidos ({global_bytes_read}) diverge de "
+            f"manifest.total_bytes ({descriptor.total_bytes})."
+        )
+
+    actual_global_sha256 = global_sha256.hexdigest()
+    if actual_global_sha256 != descriptor.sha256:
+        raise ValueError(
+            "Falha de integridade SHA-256 global da sessão: "
+            f"calculado={actual_global_sha256}, esperado={descriptor.sha256}."
+        )
+    actual_global_sha512 = global_sha512.hexdigest()
+    if actual_global_sha512 != descriptor.sha512:
+        raise ValueError(
+            "Falha de integridade SHA-512 global da sessão: "
+            f"calculado={actual_global_sha512}, esperado={descriptor.sha512}."
+        )
+
+    samples_used = blocks_fed * fft_size
+    samples_discarded_tail = descriptor.total_samples - samples_used
+    return samples_used, samples_discarded_tail
+
+
+def load_herculoids_session(session_dir: Path) -> LoadedIqSession:
+    """Carrega integralmente em memória uma sessão SigMF CU8 (interface legada SG-002).
+
+    Mantida para compatibilidade retroativa com testes e consumidores que necessitam
+    dos vetores completos em memória; para análise de arquivos longos via CLI, utiliza-se
+    o caminho incremental `inspect_iq_session` + `stream_verified_iq_to_accumulator`.
+    """
+    descriptor = inspect_iq_session(session_dir)
+
+    global_sha256 = hashlib.sha256()
+    global_sha512 = hashlib.sha512()
+    all_raw = bytearray()
+
+    for seg in descriptor.segments:
+        raw_seg = seg.data_path.read_bytes()
+        if len(raw_seg) != seg.byte_count:
+            raise ValueError(
+                f"Tamanho de {seg.data_path.name} incompatível com o manifesto "
+                f"(possível arquivo truncado ou corrompido): lidos {len(raw_seg)} bytes, "
+                f"esperados {seg.byte_count} bytes."
+            )
+        seg_sha256 = hashlib.sha256(raw_seg).hexdigest()
+        if seg_sha256 != seg.expected_sha256:
+            raise ValueError(
+                f"Falha de integridade SHA-256 em {seg.data_path.name}: "
+                f"calculado={seg_sha256}, esperado={seg.expected_sha256}."
+            )
+        seg_sha512 = hashlib.sha512(raw_seg).hexdigest()
+        if seg_sha512 != seg.expected_sha512:
+            raise ValueError(
+                f"Falha de integridade SHA-512 em {seg.data_path.name}: "
+                f"calculado={seg_sha512}, esperado={seg.expected_sha512}."
+            )
+        global_sha256.update(raw_seg)
+        global_sha512.update(raw_seg)
+        all_raw.extend(raw_seg)
+
+    if global_sha256.hexdigest() != descriptor.sha256:
+        raise ValueError("Falha de integridade SHA-256 global da sessão.")
+    if global_sha512.hexdigest() != descriptor.sha512:
+        raise ValueError("Falha de integridade SHA-512 global da sessão.")
+
+    raw_bytes = bytes(all_raw)
+    iq_samples = decode_cu8_bytes(
+        raw_bytes,
+        offset=descriptor.iq_offset,
+        scale=descriptor.iq_scale,
+    )
+    if iq_samples.size != descriptor.total_samples:
+        raise ValueError(
+            f"Contagem de amostras decodificadas ({iq_samples.size}) diverge de "
+            f"manifest.total_samples ({descriptor.total_samples})."
+        )
+
+    return LoadedIqSession(
+        session_id=descriptor.session_id,
+        source_kind=descriptor.source_kind,
+        contract_version=descriptor.contract_version,
+        session_dir=descriptor.session_dir,
+        data_path=descriptor.segments[0].data_path,
+        meta_path=descriptor.segments[0].meta_path,
+        manifest_path=descriptor.manifest_path,
+        sample_rate_hz=descriptor.sample_rate_hz,
+        center_frequency_hz=descriptor.center_frequency_hz,
+        utc_start=descriptor.utc_start,
+        gain_db=descriptor.gain_db,
+        pointing=descriptor.pointing,
+        datatype=descriptor.datatype,
+        total_samples=descriptor.total_samples,
+        total_bytes=descriptor.total_bytes,
+        sha256=descriptor.sha256,
+        sha512=descriptor.sha512,
         raw_cu8_bytes=raw_bytes,
         iq_samples=iq_samples,
     )

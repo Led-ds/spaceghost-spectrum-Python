@@ -128,7 +128,7 @@ def export_spectrum_json(
 
 
 def export_iq_analysis_metadata(result: IqAnalysisResult, output_path: Path) -> Path:
-    """Exporta metadados de proveniência e integridade da análise de sessão I/Q."""
+    """Exporta metadados de proveniência, segmentos e integridade da análise de sessão I/Q."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     sess = result.session
     dsp = result.dsp_params
@@ -138,11 +138,37 @@ def export_iq_analysis_metadata(result: IqAnalysisResult, output_path: Path) -> 
         "session_id": sess.session_id,
         "source_kind": sess.source_kind,
         "input_contract_version": sess.contract_version,
+        "provenance": {
+            "ingestion_modality": sess.source_kind,
+            "scientific_origin": sess.provenance_origin,
+            "disclaimer": (
+                "Análise derivada em potência relativa à mediana (spectrum/v1). "
+                "Não representa calibração física (dBm/K) nem confirmação de HI 21 cm."
+            ),
+        },
         "source_session": {
             "session_dir": str(sess.session_dir),
-            "data_file": sess.data_path.name,
-            "meta_file": sess.meta_path.name,
             "manifest_file": sess.manifest_path.name,
+            "collection_file": (
+                sess.collection_path.name if sess.collection_path is not None else None
+            ),
+            "data_file": sess.segments[0].data_path.name,
+            "meta_file": sess.segments[0].meta_path.name,
+            "segment_count": len(sess.segments),
+            "segments": [
+                {
+                    "index": seg.index,
+                    "name": seg.name,
+                    "data": seg.data_path.name,
+                    "meta": seg.meta_path.name,
+                    "session_sample_offset": seg.session_sample_offset,
+                    "sample_count": seg.sample_count,
+                    "byte_count": seg.byte_count,
+                    "sha256_verified": seg.expected_sha256,
+                    "sha512_verified": seg.expected_sha512,
+                }
+                for seg in sess.segments
+            ],
             "datatype": sess.datatype,
             "total_samples": sess.total_samples,
             "total_bytes": sess.total_bytes,
@@ -159,6 +185,7 @@ def export_iq_analysis_metadata(result: IqAnalysisResult, output_path: Path) -> 
             "num_blocks": dsp.num_blocks,
             "overlap_samples": dsp.overlap_samples,
             "window_name": dsp.window_name,
+            "chunk_bytes": result.chunk_bytes,
             "samples_used": result.samples_used,
             "samples_discarded_tail": result.samples_discarded_tail,
             "frequency_resolution_hz": spec.frequency_resolution_hz,
@@ -173,6 +200,12 @@ def export_iq_analysis_metadata(result: IqAnalysisResult, output_path: Path) -> 
             "peak_offset_hz": det.peak_offset_hz,
             "peak_power_db_relative": det.peak_power_db_relative,
         },
+        "limitations": [
+            "Contrato de saída provisório spectrum/v1 (não substitui Analysis/1).",
+            "Potência expressa em dB relativos à mediana linear, nunca dBm ou Kelvin.",
+            "Limiar experimental fixo sem caracterização estatística formal (PFA/ROC/CFAR).",
+            "Sem remoção automática de DC, mitigação de RFI ou correção Doppler.",
+        ],
     }
     output_path.write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     return output_path

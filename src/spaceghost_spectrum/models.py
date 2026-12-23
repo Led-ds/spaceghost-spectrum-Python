@@ -115,8 +115,50 @@ class ExperimentCaseResult:
 
 
 @dataclass(frozen=True)
+class IqSegmentDescriptor:
+    """Metadados validados de um segmento individual de uma sessão I/Q."""
+
+    index: int
+    name: str
+    data_path: Path
+    meta_path: Path
+    session_sample_offset: int
+    sample_count: int
+    byte_count: int
+    expected_sha256: str
+    expected_sha512: str
+    meta_sha512: str
+
+
+@dataclass(frozen=True)
+class IqSessionDescriptor:
+    """Modelo interno normalizado de sessão I/Q (0.1.0-provisional ou capture/1) sem carga RAM."""
+
+    session_id: str
+    source_kind: str
+    contract_version: str
+    session_dir: Path
+    manifest_path: Path
+    collection_path: Path | None
+    sample_rate_hz: float
+    center_frequency_hz: float | None
+    utc_start: str | None
+    gain_db: float | None
+    pointing: dict[str, Any] | None
+    datatype: str
+    iq_offset: float
+    iq_scale: float
+    total_samples: int
+    total_bytes: int
+    sha256: str
+    sha512: str
+    segments: tuple[IqSegmentDescriptor, ...]
+    provenance_origin: str = "file_iq"
+
+
+@dataclass(frozen=True)
 class LoadedIqSession:
-    """Sessão I/Q CU8 carregada e validada a partir do contrato Herculoids-Capture."""
+    """Sessão I/Q CU8 carregada em memória (interface legada SG-002 preservada)."""
 
     session_id: str
     source_kind: str
@@ -141,13 +183,15 @@ class LoadedIqSession:
 
 @dataclass(frozen=True)
 class IqAnalysisResult:
-    """Resultado da análise espectral de uma sessão I/Q importada."""
+    """Resultado da análise espectral incremental de uma sessão I/Q importada."""
 
-    session: LoadedIqSession
+    session: IqSessionDescriptor
     dsp_params: DspParams
     samples_used: int
     samples_discarded_tail: int
     spectrum: SpectrumResult
     detection_params: DetectionParams
     detection: DetectionResult
+    chunk_bytes: int = 65_536
+
 

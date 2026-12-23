@@ -26,7 +26,8 @@ Adaptadores de Saída (export.py)
 
 - `models.py`: estruturas imutáveis (`@dataclass(frozen=True)`) que representam parâmetros, amostras preservadas, espectro calculado e resultado de detecção.
 - `simulation.py`: gerador determinístico de amostras I/Q sintéticas (ruído gaussiano complexo circular + tom complexo opcional) com marcação somente leitura do array gerado.
-- `dsp.py`: núcleo matemático puro — segmentação em blocos sem sobreposição, janela Hann periódica (`sym=False`), FFT complexa, normalização de potência pela norma $L_2$ da janela, média linear entre blocos, `fftshift` e conversão para dB relativos à mediana.
+- `dsp.py`: núcleo matemático puro — `compute_averaged_spectrum` (referência integral) e `LinearPowerSpectrumAccumulator` (acumulação incremental em streaming), preservando janela Hann periódica (`sym=False`), FFT complexa, normalização por $\sum w[n]^2$, média linear entre blocos, `fftshift` e dB relativos à mediana.
+- `iq_input.py`: adaptador de entrada isolado para contratos `0.1.0-provisional` e `capture/1` (segmento único e multissegmento + `recording.sigmf-collection`), com validação de segurança de caminhos e leitura incremental em passada única com verificação `SHA-256`/`SHA-512` por segmento e global.
 - `detection.py`: detector cego que opera exclusivamente sobre `(offset_hz, power_db_relative, threshold_db_relative)`, sem acesso a frequências esperadas.
 - `orchestration.py`: composição explícita do experimento `SG-001` (3 casos) preservando todas as entradas e derivados.
 - `export.py`: validação estrita e serialização JSON sem `NaN`/`Infinity` (`allow_nan=False`), preservação de amostras brutas em `.npz` e geração de gráfico comparativo PNG sem exigir servidor gráfico.

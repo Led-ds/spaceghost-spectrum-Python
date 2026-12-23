@@ -11,8 +11,9 @@ Diretrizes operacionais e científicas para desenvolvimento assistido neste repo
 
 ## Arquitetura
 
-- Arquitetura hexagonal simplificada com núcleo matemático funcional (`models.py`, `simulation.py`, `dsp.py`, `detection.py`), camada de orquestração (`orchestration.py`) e adaptadores de entrada/saída (`export.py`, `cli.py`).
+- Arquitetura hexagonal simplificada com núcleo matemático funcional (`models.py`, `simulation.py`, `dsp.py`, `detection.py`), camada de orquestração (`orchestration.py`) e adaptadores de entrada/saída (`iq_input.py`, `export.py`, `cli.py`).
 - Evitar abstrações desnecessárias (sem hierarquias profundas de classes ou fábricas genéricas).
+- Não renomear o pacote `spaceghost_spectrum` nem reorganizar a arquitetura sem decisão formal.
 
 ## Rigor Científico Obrigatório
 

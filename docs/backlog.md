@@ -1,20 +1,21 @@
 # Backlog e Decisões Científicas Pendentes — SpaceGhost-Spectrum
 
-> Nota de governança: nenhum item listado como "Decisão Científica Pendente" possui aprovação assumida neste incremento. Os documentos Mestre / Caderno Técnico v0.1.0 não estavam presentes localmente no diretório do projeto durante o SG-001.
+> Nota de governança: o Caderno Técnico (`RA21-CT-002`, v0.1.0) encontra-se em `docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md`. Nenhum item listado em "Decisões Científicas Pendentes" possui aprovação assumida neste incremento.
 
-## Incrementos Planejados
+## Incrementos
 
-1. **SG-002 — Adaptador de Entrada SigMF `cu8`** *(Concluído com fixtures locais independentes; integração real com sessão publicada pelo binário C++ pendente)*
-   - Leitura e validação de sessões SigMF `1.2.0` (`recording.sigmf-meta` + `recording.sigmf-data` `cu8`) + `manifest.json` (`0.1.0-provisional`).
-   - Verificação de hashes `SHA-256`/`SHA-512` e conversão documentada `(raw - 127.5) / 127.5` com testes determinísticos.
-2. **SG-003 — Caracterização Estatística do Detector**
-   - Avaliar taxa empírica de falsos positivos (PFA) e curva ROC sob múltiplas sementes e diferentes números de blocos/tamanhos de FFT.
-   - Definir critérios estatísticos formais (ex.: estimativa robusta de piso de ruído / CFAR) em substituição ao limiar experimental fixo de `+10 dB`.
-3. **SG-004 — Alinhamento ao Contrato Científico `Analysis/1`**
-   - Incorporar os documentos Mestre / Caderno Técnico v0.1.0 quando disponibilizados no repositório.
-   - Evoluir do contrato provisório `spectrum/v1` para `Analysis/1` com metadados completos de proveniência, incerteza e unidades calibradas quando aplicável.
-4. **SG-005 — Correções e Mitigações para Dados Reais de SDR**
-   - Tratamento de pico DC, remoção de baseline instrumental, mitigação de RFI e integração com calibração radiométrica (fora do escopo sintético).
+1. **SG-001 — Baseline Sintético e Núcleo DSP** *(Concluído)*
+2. **SG-002 — Adaptador SigMF `cu8` (`0.1.0-provisional`) e CLI `analyze-iq`** *(Concluído)*
+3. **SG-002.2 — Suporte `capture/1`, Multissegmento, Coleção SigMF e Streaming** *(Concluído)*
+   - Leitura e validação de `capture/1` (segmento único e multissegmento), `segments[]`, `recording.sigmf-collection` (`core:streams`) e segurança de caminhos.
+   - Verificação incremental de `SHA-256`/`SHA-512` por segmento e global em passada única, com acumulação espectral em streaming (`O(chunk_bytes + fft_size)` em RAM).
+   - Validado com sessões reais produzidas pelo binário C++ `herculoids-capture` (HC-004.A) e contra o schema `spectrum-v1.schema.json` do `impossibles-observatory` (IO-001.C).
+4. **SG-003 — Qualidade, Caracterização Estatística do Detector e Controles Avançados** *(Pendente)*
+   - `QualityEvaluator`, política de DC/saturação/máscaras, perfil largo sintético (`SG-T04`), protocolo multi-seed PFA/ROC (`SG-T05`), estado `INCONCLUSIVO`, overlap/Welch configurável.
+5. **SG-004 — Alinhamento ao Contrato Científico `Analysis/1`** *(Pendente)*
+   - Evoluir do contrato provisório `spectrum/v1` para `Analysis/1` com `spectrum.csv`, `quality.json`, `candidates.json`, hashes dos produtos gerados e cancelamento limpo (`SG-RF-06`, `SG-RF-08`).
+6. **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Pendente)*
+   - Integração contínua com `herculoids-capture` e `impossibles-observatory`, mitigação de RFI e calibração radiométrica (fora do escopo sintético).
 
 ## Decisões Científicas Pendentes (Sem Aprovação Assumida)
 

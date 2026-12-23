@@ -5,8 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from spaceghost_spectrum.detection import detect_spectral_candidate
-from spaceghost_spectrum.dsp import compute_averaged_spectrum
-from spaceghost_spectrum.iq_input import load_herculoids_session
+from spaceghost_spectrum.dsp import LinearPowerSpectrumAccumulator, compute_averaged_spectrum
+from spaceghost_spectrum.iq_input import (
+    DEFAULT_STREAM_CHUNK_BYTES,
+    inspect_iq_session,
+    stream_verified_iq_to_accumulator,
+)
 from spaceghost_spectrum.models import (
     DetectionParams,
     DspParams,
@@ -137,22 +141,23 @@ def analyze_iq_session(
     fft_size: int = SG001_FFT_SIZE,
     num_blocks: int | None = None,
     threshold_db_relative: float = SG001_DETECTION_THRESHOLD_DB,
+    chunk_bytes: int = DEFAULT_STREAM_CHUNK_BYTES,
 ) -> IqAnalysisResult:
-    """Importa uma sessão SigMF CU8 e reutiliza o pipeline DSP e o detector cego do SG-001.
+    """Importa uma sessão SigMF CU8 em streaming e reutiliza o motor DSP e detector cego.
 
-    As amostras originais da sessão são preservadas integralmente em `result.session`.
-    Caso a contagem total de amostras não seja múltiplo exato de `fft_size`, apenas os
-    primeiros blocos completos consecutivos são analisados, registrando o descarte de cauda.
+    Suporta contratos `0.1.0-provisional` e `capture/1` (segmento único ou multissegmento),
+    validando integridade SHA-256/SHA-512 de todos os segmentos e global em passada única,
+    sem carregar a gravação integral em memória.
     """
     if not isinstance(fft_size, int) or isinstance(fft_size, bool) or fft_size <= 0:
         raise ValueError("fft_size deve ser um inteiro positivo.")
 
-    session = load_herculoids_session(session_dir)
-    max_complete_blocks = session.total_samples // fft_size
+    descriptor = inspect_iq_session(session_dir)
+    max_complete_blocks = descriptor.total_samples // fft_size
     if max_complete_blocks < 1:
         raise ValueError(
             f"Amostras insuficientes para fft_size={fft_size}: "
-            f"sessão possui {session.total_samples} amostras."
+            f"sessão possui {descriptor.total_samples} amostras."
         )
 
     if num_blocks is None:
@@ -163,24 +168,33 @@ def analyze_iq_session(
         if num_blocks > max_complete_blocks:
             raise ValueError(
                 f"num_blocks ({num_blocks}) excede o máximo disponível ({max_complete_blocks}) "
-                f"para {session.total_samples} amostras e fft_size={fft_size}."
+                f"para {descriptor.total_samples} amostras e fft_size={fft_size}."
             )
         selected_blocks = num_blocks
 
-    samples_used = selected_blocks * fft_size
-    samples_discarded_tail = session.total_samples - samples_used
-    iq_slice = session.iq_samples[:samples_used]
+    accumulator = LinearPowerSpectrumAccumulator(
+        sample_rate_hz=descriptor.sample_rate_hz,
+        fft_size=fft_size,
+        window_name="hann_periodic",
+    )
+    samples_used, samples_discarded_tail = stream_verified_iq_to_accumulator(
+        descriptor,
+        accumulator,
+        fft_size=fft_size,
+        max_blocks=selected_blocks,
+        chunk_bytes=chunk_bytes,
+    )
 
     dsp_params = DspParams(
-        sample_rate_hz=session.sample_rate_hz,
+        sample_rate_hz=descriptor.sample_rate_hz,
         fft_size=fft_size,
-        num_blocks=selected_blocks,
+        num_blocks=accumulator.num_blocks,
         window_name="hann_periodic",
         overlap_samples=0,
     )
     detection_params = DetectionParams(threshold_db_relative=threshold_db_relative)
 
-    spectrum = compute_averaged_spectrum(iq_slice, dsp_params)
+    spectrum = accumulator.finalize()
     detection = detect_spectral_candidate(
         offset_hz=spectrum.offset_hz,
         power_db_relative=spectrum.power_db_relative,
@@ -188,12 +202,13 @@ def analyze_iq_session(
     )
 
     return IqAnalysisResult(
-        session=session,
+        session=descriptor,
         dsp_params=dsp_params,
         samples_used=samples_used,
         samples_discarded_tail=samples_discarded_tail,
         spectrum=spectrum,
         detection_params=detection_params,
         detection=detection,
+        chunk_bytes=chunk_bytes,
     )
 
