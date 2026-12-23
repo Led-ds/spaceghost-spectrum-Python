@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from spaceghost_spectrum.analysis_package import validate_published_analysis_package
 from spaceghost_spectrum.export import (
     export_iq_analysis_metadata,
     export_preserved_inputs,
@@ -24,6 +25,7 @@ from spaceghost_spectrum.lifecycle import (
     AnalysisConcurrencyError,
     CancellationToken,
     install_signal_handlers,
+    reconcile_abandoned_analyses,
     recover_abandoned_staging,
 )
 from spaceghost_spectrum.orchestration import (
@@ -202,6 +204,26 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Opcional: restringe a recuperação exatamente a este analysis_id.",
     )
+
+    reconcile_parser = subparsers.add_parser(
+        "reconcile",
+        help=(
+            "Reconcilia conservadoramente estados operacionais não terminais abandonados "
+            "(validando pacotes publicados sem remover nem sobrescrever pacotes finais)."
+        ),
+    )
+    reconcile_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="Diretório raiz onde os pacotes analysis/1 e .ops/status residem.",
+    )
+    reconcile_parser.add_argument(
+        "--analysis-id",
+        type=str,
+        default=None,
+        help="Opcional: restringe a reconciliação exatamente a este analysis_id.",
+    )
     return parser
 
 
@@ -355,6 +377,24 @@ def main(argv: list[str] | None = None) -> int:
             f"ativos_preservados={len(report.skipped_active)} | "
             f"propriedade_nao_comprovada={len(report.skipped_unproven_ownership)} | "
             f"outras_analises={len(report.skipped_other_analysis)}"
+        )
+        return EXIT_SUCCESS
+
+    if args.command == "reconcile":
+        rec_report = reconcile_abandoned_analyses(
+            args.output_dir,
+            lambda pkg_dir, aid: validate_published_analysis_package(
+                pkg_dir, expected_analysis_id=aid
+            ),
+            target_analysis_id=args.analysis_id,
+        )
+        print(
+            f"Reconciliação conservadora em {args.output_dir}: "
+            f"reconciliadas_completed={len(rec_report.reconciled_completed)} | "
+            f"reconciliadas_failed={len(rec_report.reconciled_failed)} | "
+            f"ativas_preservadas={len(rec_report.skipped_active)} | "
+            f"ja_terminais={len(rec_report.skipped_already_terminal)} | "
+            f"stagings_abandonados_removidos={len(rec_report.removed_abandoned_staging)}"
         )
         return EXIT_SUCCESS
 

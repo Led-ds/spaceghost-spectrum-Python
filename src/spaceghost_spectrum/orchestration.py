@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +17,7 @@ from spaceghost_spectrum.analysis_package import (
     generate_analysis_id,
     publish_analysis_package,
     validate_analysis_id,
+    validate_published_analysis_package,
 )
 from spaceghost_spectrum.detection import detect_spectral_candidate
 from spaceghost_spectrum.dsp import LinearPowerSpectrumAccumulator, compute_averaged_spectrum
@@ -484,6 +487,9 @@ def execute_managed_scientific_analysis(
     detector_config: ExperimentalDetectorConfig | None = None,
     chunk_bytes: int = DEFAULT_STREAM_CHUNK_BYTES,
     cancellation_token: CancellationToken | None = None,
+    before_publish_hook: Callable[[Path], None] | None = None,
+    after_markers_removed_hook: Callable[[Path], None] | None = None,
+    after_publish_hook: Callable[[PublishedAnalysisPackage], None] | None = None,
 ) -> tuple[ScientificAnalysisResult, PublishedAnalysisPackage, LifecycleTracker]:
     """Executa análise científica `analysis/1` com ciclo de vida completo, lock e cancelamento.
 
@@ -491,8 +497,9 @@ def execute_managed_scientific_analysis(
     1. Reserva exclusiva por `analysis_id` (`AnalysisLock` via `flock`).
     2. Validação de colisão e de `reprocess_of` (quando reprocessamento).
     3. `VALIDATING` -> `PROCESSING` (streaming com progresso) -> `EXPORTING` -> `PUBLISHING`.
-    4. Reconciliação pós-publicação: se um sinal de cancelamento chegar após o `rename`,
-       preserva o pacote publicado e registra `COMPLETED_AFTER_CANCEL_SIGNAL`.
+    4. Reconciliação pós-publicação: somente após validação integral do pacote publicado
+       (manifesto, artefatos, SHA-256 e coerência), preserva o pacote e registra estado
+       terminal (`COMPLETED` ou `COMPLETED_AFTER_CANCEL_SIGNAL` se houver evidência de sinal).
     """
     resolved_id = analysis_id if analysis_id is not None else generate_analysis_id("analysis")
     validate_analysis_id(resolved_id)
@@ -603,7 +610,11 @@ def execute_managed_scientific_analysis(
                 tracker=tracker,
                 run_token=tracker.run_token,
                 acquire_lock=False,  # lock já detido por este contexto
+                before_publish_hook=before_publish_hook,
+                after_markers_removed_hook=after_markers_removed_hook,
             )
+            if after_publish_hook is not None:
+                after_publish_hook(pkg)
 
             # Reconciliação pós-publicação: se sinal chegou após rename, preserva pacote!
             final_state = (
@@ -620,24 +631,59 @@ def execute_managed_scientific_analysis(
             return sci_res, pkg, tracker
 
         except AnalysisCancelledError as exc:
-            # Se o pacote já foi publicado antes da exceção, reconcilia preservando-o
-            if (final_dir / "analysis-manifest.json").is_file():
-                tracker.transition(
-                    LifecycleState.COMPLETED_AFTER_CANCEL_SIGNAL,
-                    reason=str(exc),
-                    published_package_dir=final_dir.name,
-                )
+            # Somente declara COMPLETED_AFTER_CANCEL_SIGNAL se o pacote final for íntegro
+            if final_dir.exists():
+                try:
+                    manifest = validate_published_analysis_package(
+                        final_dir, expected_analysis_id=resolved_id
+                    )
+                except (OSError, ValueError) as val_exc:
+                    with contextlib.suppress(OSError):
+                        tracker.transition(
+                            LifecycleState.FAILED,
+                            reason=f"invalid_published_package_after_cancel: {val_exc}",
+                        )
+                else:
+                    with contextlib.suppress(OSError):
+                        tracker.transition(
+                            LifecycleState.COMPLETED_AFTER_CANCEL_SIGNAL,
+                            reason=str(exc),
+                            scientific_outcome=str(manifest["scientific_outcome"]),
+                            published_package_dir=final_dir.name,
+                        )
             else:
-                tracker.transition(LifecycleState.CANCELLED, reason=str(exc))
+                with contextlib.suppress(OSError):
+                    tracker.transition(LifecycleState.CANCELLED, reason=str(exc))
             raise
         except Exception as exc:
-            if (final_dir / "analysis-manifest.json").is_file():
-                tracker.transition(
-                    LifecycleState.COMPLETED,
-                    reason=f"post_publish_error: {exc}",
-                    published_package_dir=final_dir.name,
-                )
+            if final_dir.exists():
+                try:
+                    manifest = validate_published_analysis_package(
+                        final_dir, expected_analysis_id=resolved_id
+                    )
+                except (OSError, ValueError) as val_exc:
+                    with contextlib.suppress(OSError):
+                        tracker.transition(
+                            LifecycleState.FAILED,
+                            reason=f"invalid_published_package: {val_exc} (original: {exc})",
+                        )
+                else:
+                    # Pacote publicado é íntegro: preserva e diferencia sinal vs erro pós-rename
+                    state_after_err = (
+                        LifecycleState.COMPLETED_AFTER_CANCEL_SIGNAL
+                        if token.is_cancelled
+                        else LifecycleState.COMPLETED
+                    )
+                    # Mantém pacote final íntegro; reconciliação posterior ajustará o status
+                    with contextlib.suppress(OSError):
+                        tracker.transition(
+                            state_after_err,
+                            reason=f"post_publish_error: {exc}",
+                            scientific_outcome=str(manifest["scientific_outcome"]),
+                            published_package_dir=final_dir.name,
+                        )
             else:
-                tracker.transition(LifecycleState.FAILED, reason=str(exc))
+                with contextlib.suppress(OSError):
+                    tracker.transition(LifecycleState.FAILED, reason=str(exc))
             raise
 

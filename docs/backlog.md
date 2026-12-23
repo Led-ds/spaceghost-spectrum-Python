@@ -29,8 +29,26 @@
    - Preservação integral de `spectrum/v1`, `sg001` e `analyze-iq`.
 8. **SG-004.2 — Ciclo de Vida Operacional, Cancelamento, Concorrência, Recuperação e Reprocessamento** *(Concluído)*
    - Máquina operacional em `.ops/status/` (`analysis_lifecycle/1`), cancelamento cooperativo `SIGINT`/`SIGTERM`, `AnalysisLock` via `flock`, `recover_abandoned_staging`, reprocessamento via `--reprocess-of`, códigos de saída `0/2/3/4/5` e preservação dos 6 artefatos `SG-003.2.B`.
-9. **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Pendente)*
-   - Ratificação conjunta de `analysis/1` com o consumidor Java (`impossibles-observatory`), mitigação de RFI e calibração radiométrica (fora do escopo sintético).
+9. **SG-004.2.A — Auditoria Final de Resiliência Operacional e Prontidão para Pré-Release** *(Concluído)*
+   - Validação integral de pacotes publicados (`validate_published_analysis_package`), reconciliação conservadora idempotente (`reconcile_abandoned_analyses` + CLI `reconcile`), fechamento da janela de marcadores de staging (`staging_dir_name`), `fsync` em `.ops/status/` e 6 novos testes determinísticos com subprocessos reais (`91/91` aprovados).
+   - Registro da homologação integrada `impossibles-observatory/docs/homologation-IO-006.md` (ratificação formal conjunta de `analysis/1` ainda pendente).
+   - Auditoria de pré-release concluída sem alteração de versão (`0.1.0`) nem criação de CI/tag.
+
+## Pendências para Pré-Release (Propostas SG-REL)
+
+- **SG-REL-001 — Empacotamento, Metadados e CI (Pendente):**
+  - Definir formalmente licença do repositório (`LICENSE` e campo `license` em `pyproject.toml`).
+  - Atualizar `description` em `pyproject.toml` e `cli.py` (atualmente citam apenas `SG-001`).
+  - Configurar inclusão de `schemas/*.json` em `sdist`/wheel (ou `package-data`) e validar instalação limpa via wheel em Python 3.10.
+  - Criar workflow de CI no GitHub Actions (`pytest`, `ruff check`, verificação de hashes `SG-003.2.B`).
+- **SG-REL-002 — Ratificação Contratual e Tag de Pré-Release (Pendente):**
+  - Ratificação formal conjunta de `analysis/1` entre `SpaceGhost-Spectrum` e `Impossibles-Observatory` (consolidando `homologation-IO-006.md`).
+  - Revisão de `version` (ex.: `0.1.0-rc1` ou `0.4.2-rc1` conforme política de versionamento do Hydra21), tag Git assinada/anotada e publicação de GitHub Pre-Release.
+
+## Propostas Futuras (Fora do Escopo Atual)
+
+- **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Proposta Futura)*
+  - Mitigação de RFI, correção Doppler/LSR, calibração radiométrica (Kelvin/Jansky) e integração com capturas reais de hardware SDR.
 
 ## Decisões Científicas Pendentes (Sem Aprovação Assumida)
 

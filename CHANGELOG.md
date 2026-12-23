@@ -2,6 +2,21 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.4.2-a] — 2026-12-23 (SG-004.2.A — Auditoria Operacional e Pré-Release)
+
+### Adicionado
+- Validação integral de pacotes publicados (`validate_published_analysis_package` em `analysis_package.py`): verifica manifesto, artefatos, não-symlink, contenção de caminho, `byte_count`, `SHA-256`, schemas de `quality.json`/`candidates.json`, coerência cruzada e linhas de `spectrum.csv`.
+- Reconciliação conservadora e idempotente (`reconcile_abandoned_analyses` em `lifecycle.py` e subcomando CLI `spaceghost-spectrum reconcile`) com `AnalysisLock`, preservação de processos ativos e pacotes publicados, e limpeza segura de staging órfão sem promoção parcial.
+- Campo aditivo `staging_dir_name` em `.ops/status/*.status.json` para comprovar propriedade do staging na janela entre remoção de marcadores internos e `rename`.
+- `flush()` + `os.fsync()` no arquivo temporário de status + `fsync_directory` em `.ops/status/` com limpeza de `.tmp` em erro.
+- Suíte determinística `tests/test_resilience_audit_sg004_2a.py` (6 novos testes cobrindo `SIGKILL`/`SIGTERM` antes e depois do `rename`, janela de marcadores, falhas de I/O/`fsync`/status, corrupção de pacote e concorrência) e ADR 0010.
+
+### Corrigido
+- `orchestration.py`: reconciliação pós-publicação deixou de confiar apenas na existência de `analysis-manifest.json`, passando a exigir validação integral e reservando `COMPLETED_AFTER_CANCEL_SIGNAL` estritamente a evidência de cancelamento.
+
+### Preservado
+- Todos os 85 testes anteriores, núcleo científico validado (`robust_baseline_cluster/v1`, `psd_bilateral_exp/v1`, `QualityEvaluator`), schemas científicos, versão `0.1.0` em `pyproject.toml`, evidências `SG-003.2.B` (6/6 hashes SHA-256) e projetos irmãos C++/Java.
+
 ## [0.4.2] — 2026-12-23 (SG-004.2)
 
 ### Adicionado

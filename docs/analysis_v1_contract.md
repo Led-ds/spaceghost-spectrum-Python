@@ -33,4 +33,5 @@
 
 - Mudanças aditivas retrocompatíveis preservam `analysis/1`.
 - Mudanças incompatíveis (remoção/renomeação de campos, alteração de unidades ou normalização) exigem nova versão major (`analysis/2`) precedida de ADR.
-- Informações exclusivamente operacionais (progresso, `run_token`, estado de cancelamento/falha, `parent_analysis_id` de reprocessamento e locks) residem fora do pacote `analysis/1`, em `<output_root>/.ops/{status,locks}/`, preservando o schema canônico limpo.
+- Informações exclusivamente operacionais (progresso, `run_token`, estado de cancelamento/falha, `staging_dir_name`, `parent_analysis_id` de reprocessamento e locks) residem fora do pacote `analysis/1`, em `<output_root>/.ops/{status,locks}/`, preservando o schema canônico limpo.
+- **Homologação integrada (IO-006):** a cadeia offline `capture/1` → `analysis/1` → `Impossibles-Observatory` foi homologada em `impossibles-observatory/docs/homologation-IO-006.md` (2026-12-23), mantendo-se pendente a ratificação formal conjunta de `analysis/1`.
