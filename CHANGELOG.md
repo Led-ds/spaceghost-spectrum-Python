@@ -2,6 +2,16 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.3.2-dev] — 2026-12-23 (SG-003.2.A)
+
+### Adicionado
+- Detector espectral experimental versionado (`src/spaceghost_spectrum/experimental_detection.py`, `robust_baseline_cluster/v1`) com máscara de faixa/DC, baseline linear robusto via sigma-clipping (MAD), agrupamento de bins adjacentes para candidatos estreitos e largos, estimativa de centro/largura e integração com `QualityEvaluator`.
+- Módulo de avaliação estatística (`src/spaceghost_spectrum/evaluation.py`) com guarda explícita `validate_dev_seed` (proteção das sementes `VAL`), associação candidato↔verdade, métricas por espectro completo, intervalos de confiança Clopper–Pearson (95%) e curva ROC.
+- Experimentos comparativos (legado `+10 dB` vs. experimental) executados exclusivamente em `DEV`, consolidação do protocolo candidato `docs/protocols/SG-003.2_statistical_protocol.md` e ADR 0007.
+
+### Preservado
+- Todos os 63 testes anteriores, detector legado `+10 dB`, contrato `spectrum/v1` e isolamento integral do conjunto `VAL`.
+
 ## [0.3.1] — 2026-12-23 (SG-003.1)
 
 ### Adicionado

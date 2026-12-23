@@ -16,8 +16,12 @@
    - `QualityEvaluator` com separação operacional vs. científico (`CANDIDATE`, `NO_CANDIDATE`, `INCONCLUSIVE`).
    - Simulador avançado (`generate_synthetic_scenario`) com ruído plano/não plano, tons em/fora de bin, perfil largo, RFI, DC e SNRs variados.
    - Protocolo estatístico proposto em `docs/protocols/SG-003.2_statistical_protocol.md` (aguardando aprovação formal).
-5. **SG-003.2 — Execução do Protocolo Estatístico Independente (PFA/TPR/IC 95%)** *(Pendente — aguarda aprovação do protocolo `SG-PROTO-003.2`)*
-   - Executar avaliação independente no conjunto `VAL` (incluindo 300 controles negativos propostos), reportar taxas empíricas, intervalos de confiança e comparação com o baseline `+10 dB`.
+5. **SG-003.2.A — Detector Experimental (`robust_baseline_cluster/v1`), Experimentos DEV e Protocolo Congelado Candidato** *(Concluído)*
+   - Implementação do detector experimental com baseline linear robusto (MAD), agrupamento de bins (estreitos e largos), máscaras e `QualityEvaluator`.
+   - Módulo de métricas estatísticas (`evaluation.py`) com proteção de sementes `VAL`, intervalos Clopper–Pearson e curva ROC.
+   - Experimentos comparativos executados exclusivamente no conjunto `DEV` e protocolo `SG-PROTO-003.2` consolidado para aprovação.
+6. **SG-003.2.B — Validação Estatística Independente no Conjunto VAL** *(Pendente — aguarda aprovação formal do protocolo `SG-PROTO-003.2`)*
+   - Execução única congelada sobre as sementes `VAL` (`40_000_000..40_099_999`), incluindo 300 controles negativos independentes.
 6. **SG-004 — Alinhamento ao Contrato Científico `Analysis/1`** *(Pendente)*
    - Evoluir do contrato provisório `spectrum/v1` para `Analysis/1` com `spectrum.csv`, `quality.json`, `candidates.json`, hashes dos produtos gerados e cancelamento limpo (`SG-RF-06`, `SG-RF-08`).
 7. **SG-005 — Integrações Ponta a Ponta e Mitigações para Dados Reais de SDR** *(Pendente)*

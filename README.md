@@ -9,7 +9,7 @@ Motor de análise espectral do ecossistema **Hydra21**.
 - **Diretório exclusivo:** `~/Documentos/workspace/Hydra21/spaceGhost-spectrum`
 - **Caderno Técnico (`RA21-CT-002`, v0.1.0):** incorporado em [docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md](docs/SpaceGhost-Spectrum_Caderno_Tecnico_v0.1.0.md).
 - **Documento Mestre (`RA21-DM-001`, v0.1.0):** consultado em modo somente leitura a partir do projeto irmão `herculoids-capture/docs/Radioastronomia_21cm_Documento_Mestre_v0.1.0.md`.
-- **Incrementos concluídos:** `SG-001` (baseline sintético), `SG-002` (adaptador SigMF `cu8` `0.1.0-provisional`), `SG-002.2` (`capture/1` single/multissegmento, coleções SigMF `1.2.0` e streaming) e `SG-003.1` (estimador PSD bilateral experimental `psd_bilateral_exp/v1`, `QualityEvaluator`, simulador de cenários avançados e protocolo estatístico proposto para `SG-003.2`).
+- **Incrementos concluídos:** `SG-001` (baseline sintético), `SG-002` (adaptador SigMF `cu8` `0.1.0-provisional`), `SG-002.2` (`capture/1` single/multissegmento, coleções SigMF `1.2.0` e streaming), `SG-003.1` (PSD bilateral experimental, `QualityEvaluator`, simulador avançado) e `SG-003.2.A` (detector experimental `robust_baseline_cluster/v1`, módulo de métricas/ROC `evaluation.py`, experimentos exclusivos em `DEV` e protocolo congelado candidato `SG-PROTO-003.2`).
 - **Python e dependências fixadas:** Python `3.10.12`, `numpy==2.2.6`, `scipy==1.15.3`, `matplotlib==3.10.9`, `pytest==9.2.0`, `ruff==0.17.8`.
 
 ## Escopo do Incremento SG-001
@@ -60,7 +60,8 @@ python3 -m venv .venv
   - [ADR 0004 — Adaptador de Entrada SigMF CU8 (SG-002)](docs/adr/0004-sigmf-cu8-herculoids-input-adapter.md)
   - [ADR 0005 — Suporte capture/1, Multissegmento e Streaming (SG-002.2)](docs/adr/0005-capture-v1-multi-segment-and-streaming-dsp.md)
   - [ADR 0006 — Estimador PSD Bilateral Experimental e QualityEvaluator (SG-003.1)](docs/adr/0006-experimental-bilateral-psd-and-quality-evaluator.md)
-- Protocolo estatístico proposto (SG-003.2): [docs/protocols/SG-003.2_statistical_protocol.md](docs/protocols/SG-003.2_statistical_protocol.md)
+  - [ADR 0007 — Detector Experimental robust_baseline_cluster/v1 e Proteção DEV/VAL (SG-003.2.A)](docs/adr/0007-experimental-robust-baseline-detector.md)
+- Protocolo estatístico congelado candidato (SG-003.2): [docs/protocols/SG-003.2_statistical_protocol.md](docs/protocols/SG-003.2_statistical_protocol.md)
 - Histórico de mudanças: [CHANGELOG.md](CHANGELOG.md)
 - Backlog e decisões científicas pendentes: [docs/backlog.md](docs/backlog.md)
 - Diretrizes para agentes: [AGENTS.md](AGENTS.md)
