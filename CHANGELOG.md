@@ -2,6 +2,18 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.3.1] — 2026-12-23 (SG-003.1)
+
+### Adicionado
+- Benchmark complementar de streaming em 3 tamanhos (2, 16 e 64 MiB) com arquivos pré-gerados e subprocessos isolados, confirmando `tracemalloc` (~2,1 MiB) e `ru_maxrss`/`VmHWM` (~93,2–93,7 MiB) constantes.
+- Estimador experimental de PSD bilateral (`src/spaceghost_spectrum/psd.py`, `psd_bilateral_exp/v1`) com normalização `|FFT(w·x)|^2 / (Fs·sum(w^2))`, janela Hann periódica, FFT par/ímpar, sobreposição configurável e acumulação incremental (`BilateralPsdAccumulator`), validado contra `scipy.signal.welch`.
+- Componente `QualityEvaluator` (`src/spaceghost_spectrum/quality.py`) com separação entre `OperationalStatus` (`OK`, `DEGRADED`, `FAILED`) e `ScientificOutcome` (`CANDIDATE`, `NO_CANDIDATE`, `INCONCLUSIVE`).
+- Gerador de cenários sintéticos avançados (`generate_synthetic_scenario` em `simulation.py`): ruído plano/não plano, tons em/fora de bin, perfil espectral largo gaussiano, interferência estreita, componente DC e múltiplos SNRs, com `ground_truth` separado.
+- Protocolo estatístico proposto para SG-003.2 (`docs/protocols/SG-003.2_statistical_protocol.md`) e ADR 0006.
+
+### Preservado
+- Todos os 48 testes do SG-001/SG-002/SG-002.2, método relativo do `spectrum/v1`, detector cego `+10 dB` e compatibilidade com `herculoids-capture` e `impossibles-observatory`.
+
 ## [0.2.2] — 2026-12-23 (SG-002.2)
 
 ### Adicionado
