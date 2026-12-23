@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from spaceghost_spectrum import __version__
 from spaceghost_spectrum.analysis_package import validate_published_analysis_package
 from spaceghost_spectrum.export import (
     export_iq_analysis_metadata,
@@ -45,9 +46,14 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="spaceghost-spectrum",
         description=(
-            "SpaceGhost-Spectrum — motor de análise espectral do ecossistema Hydra21 "
-            "(incremento SG-001, dados sintéticos)."
+            "SpaceGhost-Spectrum — motor científico de análise espectral I/Q do ecossistema "
+            "Hydra21 (SG-001, SigMF CU8 capture/1, analysis/1 e reconciliação operacional)."
         ),
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
 

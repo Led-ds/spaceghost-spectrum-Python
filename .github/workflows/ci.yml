@@ -1,0 +1,96 @@
+name: CI — SpaceGhost-Spectrum
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-package:
+    name: Linux Python 3.10 (tests, lint, hashes, wheel/sdist)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+
+      - name: Install package and dev/build dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install setuptools==84.2.1 wheel==0.48.0
+          python -m pip install -e ".[dev]" --no-build-isolation
+
+      - name: Run pytest suite
+        run: pytest
+
+      - name: Run Ruff lint
+        run: ruff check src tests experiments
+
+      - name: Verify SG-003.2.B scientific evidence SHA-256 hashes
+        run: |
+          python -c '
+          import hashlib, json
+          from pathlib import Path
+          base = Path("docs/reports/sg003_2b_validation")
+          manifest = json.loads((base / "execution_manifest.json").read_text(encoding="utf-8"))
+          for name, info in manifest["artifacts"].items():
+              p = base / Path(info["path"]).name
+              actual = hashlib.sha256(p.read_bytes()).hexdigest()
+              assert actual == info["sha256"], f"Hash mismatch for {name}"
+          proto_sha = hashlib.sha256(
+              Path("docs/protocols/SG-003.2_statistical_protocol.md").read_bytes()
+          ).hexdigest()
+          assert proto_sha == manifest["protocol_sha256"], "Protocol hash mismatch"
+          print("All 6 SG-003.2.B artifacts and frozen protocol SHA-256 verified.")
+          '
+
+      - name: Build wheel and sdist and verify bundled schemas
+        run: |
+          rm -rf dist/ build/
+          mkdir -p dist
+          python -c '
+          import hashlib, tarfile, zipfile
+          from pathlib import Path
+          from setuptools import build_meta
+
+          whl = Path("dist") / build_meta.build_wheel("dist")
+          sdist = Path("dist") / build_meta.build_sdist("dist")
+          prefix = sdist.name[:-len(".tar.gz")]
+
+          with zipfile.ZipFile(whl) as zf, tarfile.open(sdist, "r:gz") as tf:
+              for schema in sorted(Path("schemas").glob("*.json")):
+                  expected = hashlib.sha256(schema.read_bytes()).hexdigest()
+                  assert hashlib.sha256(zf.read(f"spaceghost_spectrum/schemas/{schema.name}")).hexdigest() == expected
+                  f = tf.extractfile(f"{prefix}/schemas/{schema.name}")
+                  assert f is not None
+                  assert hashlib.sha256(f.read()).hexdigest() == expected
+          print("Built and verified:", whl.name, sdist.name)
+          '
+
+      - name: Isolated wheel installation and headless CLI smoke test
+        run: |
+          python -m venv /tmp/sg_ci_venv
+          /tmp/sg_ci_venv/bin/pip install dist/spaceghost_spectrum-*.whl
+          /tmp/sg_ci_venv/bin/pip check
+          mkdir -p /tmp/sg_ci_run/mpl
+          cd /tmp/sg_ci_run
+          unset PYTHONPATH
+          export MPLCONFIGDIR=/tmp/sg_ci_run/mpl
+          /tmp/sg_ci_venv/bin/spaceghost-spectrum --version
+          /tmp/sg_ci_venv/bin/spaceghost-spectrum --help > /dev/null
+          /tmp/sg_ci_venv/bin/spaceghost-spectrum sg001 --output-dir /tmp/sg_ci_run/sg001
+          /tmp/sg_ci_venv/bin/python -c '
+          from pathlib import Path
+          import spaceghost_spectrum
+          from spaceghost_spectrum.schema_resources import CANONICAL_SCHEMA_FILES, list_available_schemas
+          assert "/tmp/sg_ci_venv/" in str(Path(spaceghost_spectrum.__file__).resolve())
+          assert list_available_schemas() == CANONICAL_SCHEMA_FILES
+          print("Isolated wheel smoke test passed.")
+          '

@@ -2,6 +2,22 @@
 
 Todas as mudanças relevantes deste projeto são documentadas neste arquivo.
 
+## [0.1.0-rel-prep] — 2026-12-23 (SG-REL-001 — Empacotamento e CI)
+
+### Adicionado
+- Mapeamento de empacotamento em `pyproject.toml` (`package-dir` + `package-data`) e `MANIFEST.in` distribuindo os 4 JSON Schemas canônicos de `schemas/` em wheel (`spaceghost_spectrum/schemas/`) e sdist (`schemas/`) sem duplicação no repositório.
+- Módulo `src/spaceghost_spectrum/schema_resources.py` para leitura somente leitura dos schemas distribuídos via `importlib.resources` (com fallback editável para `schemas/`).
+- Opção `--version` na CLI (`spaceghost-spectrum --version`).
+- Workflow de integração contínua `.github/workflows/ci.yml` (`ubuntu-latest`, Python `3.10`, `pytest`, `ruff`, verificação de hashes `SG-003.2.B`, build wheel/sdist e smoke test de instalação isolada, sem publicação automática).
+- Suíte de testes de distribuição e metadados `tests/test_packaging_distribution.py` (+4 testes; total `95/95`).
+
+### Alterado
+- Metadados atualizados em `pyproject.toml` (descrição abrangente, URLs oficiais do repositório, classificadores e keywords, mantendo `version = "0.1.0"` e sem atribuir licença não autorizada) e descrição da CLI em `cli.py`.
+- Documentação de instalação, empacotamento, CI e registro da interoperabilidade técnica de `analysis/1` (IO-006, pendente de ratificação formal conjunta).
+
+### Preservado
+- Todos os 91 testes anteriores, núcleo científico validado, conteúdo dos 4 JSON Schemas, protocolo congelado `SG-PROTO-003.2`, evidências `SG-003.2.B` (6/6 hashes SHA-256) e projetos irmãos C++/Java.
+
 ## [0.4.2-a] — 2026-12-23 (SG-004.2.A — Auditoria Operacional e Pré-Release)
 
 ### Adicionado

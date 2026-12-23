@@ -1,0 +1,13 @@
+include README.md
+include CHANGELOG.md
+include AGENTS.md
+include pyproject.toml
+recursive-include schemas *.json
+recursive-include tests *.py
+prune .venv
+prune outputs
+prune dist
+prune build
+prune .pytest_cache
+prune .ruff_cache
+global-exclude *.pyc *.pyo __pycache__ *.sigmf-data *.iq *.npz .env .env.*

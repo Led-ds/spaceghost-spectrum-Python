@@ -34,16 +34,19 @@
    - Registro da homologação integrada `impossibles-observatory/docs/homologation-IO-006.md` (ratificação formal conjunta de `analysis/1` ainda pendente).
    - Auditoria de pré-release concluída sem alteração de versão (`0.1.0`) nem criação de CI/tag.
 
-## Pendências para Pré-Release (Propostas SG-REL)
+10. **SG-REL-001 — Engenharia de Release, Empacotamento e CI** *(Concluído)*
+    - Metadados atualizados em `pyproject.toml` e `cli.py` (versão `0.1.0` preservada, URLs oficiais, sem licença atribuída sem autorização).
+    - Empacotamento wheel e sdist configurado com os 4 JSON Schemas canônicos embutidos sem duplicação (`schema_resources.py`, `MANIFEST.in`), validado em ambientes virtuais Python 3.10 limpos e isolados fora do diretório-fonte.
+    - Workflow GitHub Actions criado em `.github/workflows/ci.yml` (pendente de primeira execução remota no GitHub após push autorizado).
+    - Suíte de testes de distribuição (`tests/test_packaging_distribution.py`, `95/95` aprovados).
 
-- **SG-REL-001 — Empacotamento, Metadados e CI (Pendente):**
-  - Definir formalmente licença do repositório (`LICENSE` e campo `license` em `pyproject.toml`).
-  - Atualizar `description` em `pyproject.toml` e `cli.py` (atualmente citam apenas `SG-001`).
-  - Configurar inclusão de `schemas/*.json` em `sdist`/wheel (ou `package-data`) e validar instalação limpa via wheel em Python 3.10.
-  - Criar workflow de CI no GitHub Actions (`pytest`, `ruff check`, verificação de hashes `SG-003.2.B`).
-- **SG-REL-002 — Ratificação Contratual e Tag de Pré-Release (Pendente):**
-  - Ratificação formal conjunta de `analysis/1` entre `SpaceGhost-Spectrum` e `Impossibles-Observatory` (consolidando `homologation-IO-006.md`).
-  - Revisão de `version` (ex.: `0.1.0-rc1` ou `0.4.2-rc1` conforme política de versionamento do Hydra21), tag Git assinada/anotada e publicação de GitHub Pre-Release.
+## Pendências para Pré-Release (SG-REL-002)
+
+- **SG-REL-002 — Ratificação Contratual, Licenciamento e Tag de Pré-Release (Pendente):**
+  - Definição formal de licença pelo responsável do Hydra21 (`LICENSE` e campo `license` em `pyproject.toml`).
+  - Ratificação formal conjunta do contrato `analysis/1` entre `SpaceGhost-Spectrum` e `Impossibles-Observatory` (consolidando a interoperabilidade técnica já demonstrada em `homologation-IO-006.md`).
+  - Execução remota da CI (`.github/workflows/ci.yml`) no GitHub após push/PR autorizado.
+  - Revisão de versão, merge aprovado em `main`, tag anotada e publicação de GitHub Pre-Release.
 
 ## Propostas Futuras (Fora do Escopo Atual)
 
