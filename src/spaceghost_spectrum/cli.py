@@ -1,0 +1,215 @@
+"""Interface de linha de comando (CLI) do SpaceGhost-Spectrum."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from spaceghost_spectrum.export import (
+    export_iq_analysis_metadata,
+    export_preserved_inputs,
+    export_spectrum_json,
+    render_iq_spectrum_png,
+    render_sg001_comparison_png,
+)
+from spaceghost_spectrum.orchestration import (
+    SG001_DEFAULT_SEED,
+    SG001_DETECTION_THRESHOLD_DB,
+    SG001_FFT_SIZE,
+    SG001_NOISE_POWER,
+    SG001_TONE_AMPLITUDE,
+    analyze_iq_session,
+    run_sg001_suite,
+)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Constrói o parser de argumentos da CLI."""
+    parser = argparse.ArgumentParser(
+        prog="spaceghost-spectrum",
+        description=(
+            "SpaceGhost-Spectrum — motor de análise espectral do ecossistema Hydra21 "
+            "(incremento SG-001, dados sintéticos)."
+        ),
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    sg001_parser = subparsers.add_parser(
+        "sg001",
+        help="Executa os três casos do experimento sintético SG-001 e exporta JSON e PNG.",
+    )
+    sg001_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("outputs/sg001"),
+        help="Diretório onde os arquivos spectrum.json, metadados, amostras e PNG serão gravados.",
+    )
+    sg001_parser.add_argument(
+        "--seed",
+        type=int,
+        default=SG001_DEFAULT_SEED,
+        help=f"Semente fixa do gerador pseudoaleatório (padrão: {SG001_DEFAULT_SEED}).",
+    )
+    sg001_parser.add_argument(
+        "--tone-amplitude",
+        type=float,
+        default=SG001_TONE_AMPLITUDE,
+        help=f"Amplitude linear do tom complexo (padrão: {SG001_TONE_AMPLITUDE}).",
+    )
+    sg001_parser.add_argument(
+        "--noise-power",
+        type=float,
+        default=SG001_NOISE_POWER,
+        help=f"Potência linear do ruído gaussiano complexo (padrão: {SG001_NOISE_POWER}).",
+    )
+    sg001_parser.add_argument(
+        "--threshold-db",
+        type=float,
+        default=SG001_DETECTION_THRESHOLD_DB,
+        help=(
+            "Limiar experimental em dB acima da mediana espectral "
+            f"(padrão: {SG001_DETECTION_THRESHOLD_DB})."
+        ),
+    )
+
+    iq_parser = subparsers.add_parser(
+        "analyze-iq",
+        help="Importa e analisa uma sessão SigMF CU8 do Herculoids-Capture, exportando JSON e PNG.",
+    )
+    iq_parser.add_argument(
+        "--session-dir",
+        type=Path,
+        required=True,
+        help=(
+            "Diretório da sessão com manifest.json, recording.sigmf-meta e recording.sigmf-data."
+        ),
+    )
+    iq_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        required=True,
+        help="Diretório onde spectrum.json, analysis_metadata.json e spectrum.png serão gravados.",
+    )
+    iq_parser.add_argument(
+        "--fft-size",
+        type=int,
+        default=SG001_FFT_SIZE,
+        help=f"Tamanho da FFT por bloco (padrão: {SG001_FFT_SIZE}).",
+    )
+    iq_parser.add_argument(
+        "--num-blocks",
+        type=int,
+        default=None,
+        help="Número de blocos consecutivos sem sobreposição (padrão: máximo completo disponível).",
+    )
+    iq_parser.add_argument(
+        "--threshold-db",
+        type=float,
+        default=SG001_DETECTION_THRESHOLD_DB,
+        help=(
+            "Limiar experimental em dB acima da mediana espectral "
+            f"(padrão: {SG001_DETECTION_THRESHOLD_DB})."
+        ),
+    )
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Ponto de entrada da CLI."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command == "sg001":
+        results = run_sg001_suite(
+            seed=args.seed,
+            tone_amplitude=args.tone_amplitude,
+            noise_power=args.noise_power,
+            threshold_db_relative=args.threshold_db,
+        )
+        output_dir: Path = args.output_dir
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+        print("SpaceGhost-Spectrum — Experimento SG-001 (Simulação Sintética I/Q)")
+        print("Aviso: validação de pipeline DSP; NÃO representa detecção real de hidrogênio.")
+        print(
+            f"Parâmetros: fs=16000.0 Hz | blocos=32 x 256 (sem sobreposição) | "
+            f"resolução=62.5 Hz | janela=hann_periodic | seed={args.seed} | "
+            f"A={args.tone_amplitude} | P_noise={args.noise_power} | "
+            f"limiar=+{args.threshold_db:.1f} dB"
+        )
+        print("-" * 88)
+
+        for res in results:
+            case_dir = output_dir / res.spec.case_id
+            json_path = export_spectrum_json(res, case_dir / "spectrum.json")
+            export_preserved_inputs(res, case_dir)
+
+            snr_txt = (
+                f"{res.signal.params.time_domain_snr_db:+.2f} dB"
+                if res.signal.params.time_domain_snr_db is not None
+                else "N/A (sem tom)"
+            )
+            cand_txt = (
+                f"{res.detection.candidate_offset_hz:+.1f} Hz"
+                if res.detection.candidate_offset_hz is not None
+                else "null (nenhum candidato)"
+            )
+            print(
+                f"[{res.spec.case_id}] SNR_tempo={snr_txt} | "
+                f"pico={res.detection.peak_offset_hz:+.1f} Hz "
+                f"({res.detection.peak_power_db_relative:+.2f} dB) | "
+                f"candidato={cand_txt} | json={json_path}"
+            )
+
+        png_path = render_sg001_comparison_png(results, output_dir / "sg001_comparison.png")
+        print("-" * 88)
+        print(f"Gráfico comparativo PNG gerado em: {png_path}")
+        return 0
+
+    if args.command == "analyze-iq":
+        result = analyze_iq_session(
+            args.session_dir,
+            fft_size=args.fft_size,
+            num_blocks=args.num_blocks,
+            threshold_db_relative=args.threshold_db,
+        )
+        output_dir = args.output_dir
+        output_dir.mkdir(parents=True, exist_ok=True)
+        json_path = export_spectrum_json(result, output_dir / "spectrum.json")
+        meta_path = export_iq_analysis_metadata(result, output_dir / "analysis_metadata.json")
+        png_path = render_iq_spectrum_png(result, output_dir / "spectrum.png")
+
+        cand_txt = (
+            f"{result.detection.candidate_offset_hz:+.1f} Hz"
+            if result.detection.candidate_offset_hz is not None
+            else "null (nenhum candidato)"
+        )
+        cf_txt = (
+            f"{result.session.center_frequency_hz:.1f} Hz"
+            if result.session.center_frequency_hz is not None
+            else "null (desconhecida)"
+        )
+        print("SpaceGhost-Spectrum — Análise de Sessão I/Q CU8 (SG-002)")
+        print(
+            f"Sessão: {result.session.session_id} | source_kind={result.session.source_kind} | "
+            f"fs={result.session.sample_rate_hz:.1f} Hz | fc={cf_txt}"
+        )
+        print(
+            f"DSP: blocos={result.dsp_params.num_blocks} x {result.dsp_params.fft_size} "
+            f"(resolução={result.spectrum.frequency_resolution_hz:.2f} Hz, "
+            f"cauda descartada={result.samples_discarded_tail} amostras)"
+        )
+        print(
+            f"Integridade SHA-256 verificada: {result.session.sha256}\n"
+            f"Pico: {result.detection.peak_offset_hz:+.1f} Hz "
+            f"({result.detection.peak_power_db_relative:+.2f} dB) | Candidato: {cand_txt}"
+        )
+        print(f"Saídas: json={json_path} | metadata={meta_path} | png={png_path}")
+        return 0
+
+    parser.error(f"Comando desconhecido: {args.command}")
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

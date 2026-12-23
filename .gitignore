@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Testing & linting
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local experiment outputs & bulky recordings
+outputs/
+*.sigmf-data
+*.iq
+*.npz
+
+# Temporary & sensitive files
+*.tmp
+*.log
+.env
+.env.*
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
